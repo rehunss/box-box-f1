@@ -467,6 +467,7 @@ export function App() {
   const [nextPitCompound, setNextPitCompound] = useState('medium');
   const [difficulty, setDifficulty] = useState('pro');
   const [gridPosition, setGridPosition] = useState(11);
+  const [totalLaps, setTotalLaps] = useState(5);
   const [gapMode, setGapMode] = useState('interval');
   const [aeroAuto, setAeroAuto] = useState(true);
   const [cameraMode, setCameraMode] = useState('chase');
@@ -671,10 +672,11 @@ export function App() {
       difficulty,
       playerPosition: gridPosition,
       gridPosition,
+      totalLaps,
       pitState: { ...INITIAL_HUD.pitState, nextCompound: defaultNext },
     });
     setScreen('race');
-  }, [startingCompound, difficulty, gridPosition, resetRaceUiRefs]);
+  }, [startingCompound, difficulty, gridPosition, totalLaps, resetRaceUiRefs]);
 
   const handleStartTutorial = useCallback(() => {
     resetRaceUiRefs();
@@ -761,6 +763,9 @@ export function App() {
       setMpHumanSlots(payload?.humanSlots || null);
       setMpFillWithAi(payload?.config?.fillWithAi !== false);
       if (payload?.config?.difficulty) setDifficulty(payload.config.difficulty);
+      if (Number.isFinite(payload?.config?.totalLaps)) {
+        setTotalLaps(Math.max(1, Math.min(52, Math.round(payload.config.totalLaps))));
+      }
       setRaceMode(role === 'host' ? 'mp_host' : 'mp_client');
       resetRaceUiRefs();
       soundEngineRef.current?.unlock();
@@ -1317,6 +1322,7 @@ export function App() {
           compound={startingCompound}
           difficulty={difficulty}
           gridPosition={gridPosition}
+          totalLaps={totalLaps}
           physicsMode={settings.physicsMode || 'arcade'}
           showRacingLine={settings.showRacingLine !== false}
           onTeamSelect={handleTeamSelect}
@@ -1324,6 +1330,7 @@ export function App() {
           onCompoundSelect={handleStartingCompoundSelect}
           onDifficultySelect={handleDifficultySelect}
           onGridPositionSelect={handleGridPositionSelect}
+          onTotalLapsChange={(laps) => setTotalLaps(Math.max(1, Math.min(52, Math.round(Number(laps) || 5))))}
           onPhysicsModeSelect={handlePhysicsModeSelect}
           onRacingLineToggle={handleRacingLineToggle}
           onBackHome={handleHome}
@@ -1358,6 +1365,7 @@ export function App() {
         aeroAuto={aeroAuto}
         difficulty={difficulty}
         playerGridPosition={gridPosition}
+        totalLaps={totalLaps}
         paused={paused}
         cameraMode={cameraMode}
         graphicsDetail={settings.graphicsDetail}

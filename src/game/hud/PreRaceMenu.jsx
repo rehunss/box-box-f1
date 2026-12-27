@@ -19,6 +19,8 @@ const GRID_SLOTS = [
   { pos: 22, label: 'P22', sub: 'BACK' },
 ];
 
+const LAP_PRESETS = [1, 3, 5, 10, 20];
+
 const DIFFICULTY_ORDER = ['rookie', 'pro', 'chaos'];
 
 const DIFFICULTY_SUB = {
@@ -33,6 +35,7 @@ export function PreRaceMenu({
   compound = 'soft',
   difficulty = 'pro',
   gridPosition = 11,
+  totalLaps = 5,
   physicsMode = 'arcade',
   showRacingLine = true,
   onTeamSelect,
@@ -40,6 +43,7 @@ export function PreRaceMenu({
   onCompoundSelect,
   onDifficultySelect,
   onGridPositionSelect,
+  onTotalLapsChange,
   onPhysicsModeSelect,
   onRacingLineToggle,
   onBackHome,
@@ -661,6 +665,97 @@ export function PreRaceMenu({
                     >
                       <span style={{ fontSize: '13.5px', fontWeight: 900, lineHeight: 1.05 }}>{slot.label}</span>
                       <span style={{ fontSize: '8px', fontWeight: 800, opacity: 0.85 }}>{slot.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Race Laps (Single Player) */}
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '5px' }}>
+                <span style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.14em', color: '#9fb0c4' }}>
+                  RACE LAPS
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <button
+                    type="button"
+                    data-testid="laps-dec-btn"
+                    onClick={() => onTotalLapsChange?.(Math.max(1, totalLaps - 1))}
+                    style={{
+                      width: '22px',
+                      height: '20px',
+                      borderRadius: '4px',
+                      border: `2px solid ${INK}`,
+                      background: '#222c38',
+                      color: '#ffffff',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      fontSize: '12px',
+                      fontWeight: 900,
+                      lineHeight: 1,
+                      padding: 0,
+                    }}
+                  >
+                    −
+                  </button>
+                  <span
+                    data-testid="laps-value"
+                    style={{
+                      minWidth: '28px',
+                      textAlign: 'center',
+                      fontSize: '12px',
+                      fontWeight: 900,
+                      color: '#ffd22b',
+                    }}
+                  >
+                    {totalLaps}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="laps-inc-btn"
+                    onClick={() => onTotalLapsChange?.(Math.min(52, totalLaps + 1))}
+                    style={{
+                      width: '22px',
+                      height: '20px',
+                      borderRadius: '4px',
+                      border: `2px solid ${INK}`,
+                      background: '#222c38',
+                      color: '#ffffff',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      fontSize: '12px',
+                      fontWeight: 900,
+                      lineHeight: 1,
+                      padding: 0,
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '5px' }}>
+                {LAP_PRESETS.map((laps) => {
+                  const active = totalLaps === laps;
+                  return (
+                    <button
+                      key={laps}
+                      type="button"
+                      data-testid={`laps-btn-${laps}`}
+                      onClick={() => onTotalLapsChange?.(laps)}
+                      style={{
+                        padding: '5px 2px',
+                        borderRadius: '5px',
+                        border: `2px solid ${active ? '#38bdf8' : INK}`,
+                        background: active ? '#38bdf8' : '#222c38',
+                        color: active ? INK : '#e2e8f0',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                        fontSize: '11px',
+                        fontWeight: 900,
+                      }}
+                    >
+                      {laps}
                     </button>
                   );
                 })}

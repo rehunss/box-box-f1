@@ -589,6 +589,12 @@ export function createMultiplayerSession({
         t.onPeerJoin((peerId) => {
           if (destroyed || !peerId || peerId === selfId) return;
           actions.join.send({ ...localProfile }, peerId);
+          // Retry once in case the peer's data channel listener attaches a beat late.
+          const retry = setTimeout(() => {
+            if (destroyed || lobby.network.connectionState !== 'connecting') return;
+            actions.join.send({ ...localProfile }, peerId);
+          }, 700);
+          if (typeof retry?.unref === 'function') retry.unref();
         }),
       );
 

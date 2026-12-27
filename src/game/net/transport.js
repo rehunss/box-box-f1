@@ -10,6 +10,17 @@ export const DEFAULT_STUN_SERVERS = Object.freeze([
   }),
 ]);
 
+// Deterministic, live-verified Nostr signaling relays so every host & client
+// joins the EXACT same relay pool instead of Trystero's random 5-of-30 selection.
+export const DEFAULT_NOSTR_RELAYS = Object.freeze([
+  'wss://nos.lol',
+  'wss://relay.snort.social',
+  'wss://relay.primal.net',
+  'wss://nostr.overmind.lol',
+  'wss://nostr.hifish.org',
+  'wss://relay.nostrhub.fr',
+]);
+
 function hasTurnRelayUrl(iceServers) {
   if (!Array.isArray(iceServers)) return false;
   for (let i = 0; i < iceServers.length; i += 1) {
@@ -245,13 +256,17 @@ export async function createTrysteroTransport(
 
   const resolvedIceServers = buildRtcIceServers(iceServers);
   const hasTurnRelay = hasTurnRelayUrl(resolvedIceServers);
+  const resolvedRelays = Array.isArray(relayUrls) && relayUrls.length > 0
+    ? relayUrls
+    : [...DEFAULT_NOSTR_RELAYS];
   const roomConfig = {
     appId,
     rtcConfig: { iceServers: resolvedIceServers },
+    relayConfig: {
+      urls: resolvedRelays,
+      redundancy: Math.min(5, resolvedRelays.length),
+    },
   };
-  if (Array.isArray(relayUrls) && relayUrls.length > 0) {
-    roomConfig.relayConfig = { urls: relayUrls };
-  }
 
   const room = joinRoom(roomConfig, String(roomCode));
   let selfId =
@@ -313,7 +328,7 @@ export async function createTrysteroTransport(
     for (const cb of Array.from(joinListeners)) {
       cb(peerId);
     }
-  });
+  }, { replay: true });
 
   room.onPeerLeave?.((ctx) => {
     const peerId = extractPeerId(ctx);

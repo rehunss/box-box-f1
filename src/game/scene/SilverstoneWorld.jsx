@@ -273,6 +273,7 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   aeroAuto,
   difficulty,
   playerGridPosition,
+  totalLaps = 5,
   graphicsDetail,
   physicsMode,
   skipToPodiumCounter,
@@ -326,7 +327,7 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
       difficulty,
       physicsMode: physicsMode ?? settings?.physicsMode ?? 'arcade',
       aeroAuto,
-      totalLaps: isTutorial ? 99 : undefined,
+      totalLaps: isTutorial ? 99 : Math.max(1, Math.min(52, Math.round(Number(totalLaps) || 5))),
       humanSlots: resolvedHumanSlots,
       fillWithAi: isTutorial ? false : fillWithAi,
     });
@@ -817,7 +818,7 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
       difficulty,
       physicsMode: physicsMode ?? settings?.physicsMode ?? 'arcade',
       aeroAuto,
-      totalLaps: isTutorial ? 99 : undefined,
+      totalLaps: isTutorial ? 99 : Math.max(1, Math.min(52, Math.round(Number(totalLaps) || 5))),
       humanSlots,
       fillWithAi: isTutorial ? false : fillWithAi,
     });
@@ -1105,6 +1106,7 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
   aeroAuto = true,
   difficulty = 'pro',
   playerGridPosition = 11,
+  totalLaps = 5,
   graphicsDetail = 'preview',
   physicsMode = null,
   skipToPodiumCounter = 0,
@@ -1212,6 +1214,7 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
           aeroAuto={aeroAuto}
           difficulty={difficulty}
           playerGridPosition={playerGridPosition}
+          totalLaps={totalLaps}
           graphicsDetail={graphicsDetail}
           physicsMode={physicsMode}
           skipToPodiumCounter={skipToPodiumCounter}
