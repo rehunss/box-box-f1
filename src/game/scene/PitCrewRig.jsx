@@ -154,14 +154,29 @@ export const PitCrewRig = React.memo(function PitCrewRig({
     const lift = ps?.jackLift ?? 0;
     const fumbleSparks = ps?.fumbleSparks ?? 0;
     const nextCompColor = COMPOUND_COLORS[ps?.nextCompound ?? 'medium'] ?? COMPOUND_COLORS.medium;
+    const isPanicking = Boolean(
+      (ps?.unplannedEntry || ps?.lateBoxCalled)
+      && ((ps?.unplannedScrambleTimer ?? 0) > 0 || (phase === 'entering_box' && ps?.unplannedEntry)),
+    );
 
     for (let i = 0; i < 4; i += 1) {
       const cfg = CORNER_LAYOUT[i];
+      const baseRotY = cfg.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       const group = wheelRefs.current[i];
       if (group) {
-        const x = cfg.clearX + (cfg.workX - cfg.clearX) * we;
-        const bob = phase === 'servicing' && i === activeIdx ? Math.sin(t * 28) * 0.025 : 0;
-        group.position.set(x, bob, cfg.z);
+        if (isPanicking) {
+          // Dash frantically outward hunting for tyres (clear of car body)
+          const dashOut = Math.abs(Math.sin(t * 8.5 + i * 1.55)) * 0.85;
+          const x = cfg.clearX + Math.sign(cfg.clearX) * dashOut;
+          const y = Math.abs(Math.sin(t * 16 + i * 1.1)) * 0.26;
+          group.position.set(x, y, cfg.z + Math.cos(t * 9.5 + i * 1.3) * 0.28);
+          group.rotation.set(0, baseRotY + Math.sin(t * 11 + i) * 0.75, Math.sin(t * 15 + i) * 0.22);
+        } else {
+          const x = cfg.clearX + (cfg.workX - cfg.clearX) * we;
+          const bob = phase === 'servicing' && i === activeIdx ? Math.sin(t * 28) * 0.025 : 0;
+          group.position.set(x, bob, cfg.z);
+          group.rotation.set(0, baseRotY, 0);
+        }
       }
 
       const bandMat = spareBandMatRefs.current[i];
@@ -173,7 +188,11 @@ export const PitCrewRig = React.memo(function PitCrewRig({
         let colorHex = COLOR_IDLE;
         let intensity = 0.8;
 
-        if (phase === 'servicing' && i === activeIdx) {
+        if (isPanicking) {
+          const strobe = Math.sin(t * 22 + i * 1.3) > 0;
+          colorHex = strobe ? COLOR_FUMBLE : COLOR_ACTIVE;
+          intensity = strobe ? 3.2 : 2.1;
+        } else if (phase === 'servicing' && i === activeIdx) {
           if (fumbleSparks > 0) {
             colorHex = COLOR_FUMBLE;
             intensity = Math.sin(t * 36) > 0 ? 3.2 : 0.4;
@@ -199,21 +218,33 @@ export const PitCrewRig = React.memo(function PitCrewRig({
     }
 
     if (rearJackCrewRef.current) {
-      const rx = -2.15 * (1 - re);
-      const rz = -3.75 + (-3.55 - (-3.75)) * re;
-      rearJackCrewRef.current.position.set(rx, 0, rz);
-      rearJackCrewRef.current.rotation.y = (1 - re) * -0.55;
+      if (isPanicking) {
+        const hop = Math.abs(Math.sin(t * 14 + 0.7)) * 0.24;
+        rearJackCrewRef.current.position.set(-2.15, hop, -3.75);
+        rearJackCrewRef.current.rotation.set(0, -0.55 + Math.sin(t * 10 + 0.5) * 0.95, Math.sin(t * 16 + 0.6) * 0.26);
+      } else {
+        const rx = -2.15 * (1 - re);
+        const rz = -3.75 + (-3.55 - (-3.75)) * re;
+        rearJackCrewRef.current.position.set(rx, 0, rz);
+        rearJackCrewRef.current.rotation.set(0, (1 - re) * -0.55, 0);
+      }
     }
 
     if (frontJackCrewRef.current) {
-      const fx = -2.35 * fc;
-      const fz = 3.62 + (3.55 - 3.62) * fc;
-      frontJackCrewRef.current.position.set(fx, 0, fz);
-      frontJackCrewRef.current.rotation.y = Math.PI + fc * 0.95;
+      if (isPanicking) {
+        const hop = Math.abs(Math.sin(t * 14)) * 0.24;
+        frontJackCrewRef.current.position.set(-2.35, hop, 3.55);
+        frontJackCrewRef.current.rotation.set(0, Math.PI + 0.95 + Math.sin(t * 10) * 0.95, Math.sin(t * 16) * 0.26);
+      } else {
+        const fx = -2.35 * fc;
+        const fz = 3.62 + (3.55 - 3.62) * fc;
+        frontJackCrewRef.current.position.set(fx, 0, fz);
+        frontJackCrewRef.current.rotation.set(0, Math.PI + fc * 0.95, 0);
+      }
     }
 
-    if (frontJackBarRef.current) frontJackBarRef.current.rotation.x = 0.08 + lift * 0.36;
-    if (rearJackBarRef.current) rearJackBarRef.current.rotation.x = -(0.08 + lift * 0.36);
+    if (frontJackBarRef.current) frontJackBarRef.current.rotation.x = isPanicking ? 0.08 : (0.08 + lift * 0.36);
+    if (rearJackBarRef.current) rearJackBarRef.current.rotation.x = isPanicking ? -0.08 : -(0.08 + lift * 0.36);
 
     if (sparkGroupRef.current) {
       const showSparks = fumbleSparks > 0 && activeIdx >= 0 && activeIdx < 4;

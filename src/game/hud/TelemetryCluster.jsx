@@ -40,6 +40,12 @@ function DamageSchematic({ damage }) {
   const fw = damage?.frontWing ?? 0;
   const rw = damage?.rearWing ?? 0;
   const sp = Math.max(damage?.sidepods ?? 0, damage?.floor ?? 0);
+  const bodyDmg = damage?.body ?? 0;
+  const detached = damage?.detached ?? {};
+  const fwLost = Boolean(detached.frontWing);
+  const rwLost = Boolean(detached.rearWing);
+  const spLeftLost = Boolean(detached.sidepodLeft);
+  const spRightLost = Boolean(detached.sidepodRight);
   const susp = damage?.suspension ?? {};
   const punc = damage?.punctures ?? {};
   const anyPunc = Boolean(punc.fl || punc.fr || punc.rl || punc.rr);
@@ -51,25 +57,46 @@ function DamageSchematic({ damage }) {
         ...cardStyle,
         background: DARK_PANEL,
         padding: '6px 8px',
-        width: '68px',
+        width: '72px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         gap: '3px',
       }}
     >
-      <div style={{ ...unskewStyle, fontSize: '8px', fontWeight: 900, letterSpacing: '0.1em', color: anyPunc ? '#ff5252' : '#9fb0c4' }}>
-        {anyPunc ? 'PUNCTURE!' : 'DAMAGE'}
+      <div style={{ ...unskewStyle, fontSize: '8px', fontWeight: 900, letterSpacing: '0.1em', color: anyPunc || fwLost || rwLost ? '#ff5252' : '#9fb0c4' }}>
+        {anyPunc ? 'PUNCTURE!' : fwLost ? 'F-WING LOST' : rwLost ? 'R-WING LOST' : 'DAMAGE'}
       </div>
       <svg width="46" height="72" viewBox="0 0 46 72" style={unskewStyle}>
         {/* Front Wing */}
-        <rect x="7" y="4" width="32" height="6" rx="2" fill={getDamageColor(fw)} stroke={INK} strokeWidth="1.5" />
-        {/* Nose + Tub + Sidepods */}
-        <rect x="17" y="10" width="12" height="46" rx="4" fill={getDamageColor(sp * 0.6)} stroke={INK} strokeWidth="1.5" />
-        <rect x="11" y="25" width="7" height="22" rx="2" fill={getDamageColor(sp)} stroke={INK} strokeWidth="1.4" />
-        <rect x="28" y="25" width="7" height="22" rx="2" fill={getDamageColor(sp)} stroke={INK} strokeWidth="1.4" />
+        <rect
+          x="7"
+          y="4"
+          width="32"
+          height="6"
+          rx="2"
+          fill={fwLost ? '#7f1d1d' : getDamageColor(fw)}
+          stroke={fwLost ? '#ff5252' : INK}
+          strokeDasharray={fwLost ? '3 2' : 'none'}
+          strokeWidth="1.5"
+        />
+        {/* Nose + Tub + Body */}
+        <rect x="17" y="10" width="12" height="46" rx="4" fill={getDamageColor(Math.max(bodyDmg, sp * 0.6))} stroke={INK} strokeWidth="1.5" />
+        {/* Left & Right Sidepods */}
+        <rect x="11" y="25" width="7" height="22" rx="2" fill={getDamageColor(sp, spLeftLost)} stroke={INK} strokeWidth="1.4" />
+        <rect x="28" y="25" width="7" height="22" rx="2" fill={getDamageColor(sp, spRightLost)} stroke={INK} strokeWidth="1.4" />
         {/* Rear Wing */}
-        <rect x="9" y="58" width="28" height="7" rx="2" fill={getDamageColor(rw)} stroke={INK} strokeWidth="1.5" />
+        <rect
+          x="9"
+          y="58"
+          width="28"
+          height="7"
+          rx="2"
+          fill={rwLost ? '#7f1d1d' : getDamageColor(rw)}
+          stroke={rwLost ? '#ff5252' : INK}
+          strokeDasharray={rwLost ? '3 2' : 'none'}
+          strokeWidth="1.5"
+        />
         {/* 4 Wheels */}
         <rect x="3" y="12" width="7" height="12" rx="2" fill={getDamageColor(susp.fl ?? 0, punc.fl)} stroke={INK} strokeWidth="1.4" />
         <rect x="36" y="12" width="7" height="12" rx="2" fill={getDamageColor(susp.fr ?? 0, punc.fr)} stroke={INK} strokeWidth="1.4" />
@@ -192,7 +219,14 @@ export function TelemetryCluster({
               const life = Math.max(0, Math.min(1, corner.life ?? 1));
               const temp = corner.temp ?? 68;
               const pct = Math.round(life * 100);
-              const colors = getTyreBlockColors(life, temp);
+              const isPunctured = Boolean(hud?.damage?.punctures?.[key]);
+              const isFreshOptimal =
+                !isPunctured && (hud?.tyres?.status === 'optimal' || life >= 0.85) && temp <= 114;
+              const colors = isPunctured
+                ? { bg: '#ef4444', fg: '#ffffff' }
+                : isFreshOptimal
+                  ? { bg: '#22c55e', fg: INK }
+                  : getTyreBlockColors(life, temp);
               return (
                 <div
                   key={key}

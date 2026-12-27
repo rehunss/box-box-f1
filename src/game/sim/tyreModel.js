@@ -80,19 +80,22 @@ function getSpec(compound) {
   return COMPOUND_SPECS[compound] || COMPOUND_SPECS.soft;
 }
 
-export function createTyreState(compound = 'soft') {
+export function createTyreState(compound = 'soft', { freshFromBlankets = false } = {}) {
   const spec = getSpec(compound);
+  const startTemp = freshFromBlankets
+    ? Math.round((spec.optimalMin + spec.optimalMax) * 0.5) - 4
+    : INITIAL_BLANKET_TEMP;
   return {
     compound: spec.id,
     corners: {
-      fl: { life: 1, temp: INITIAL_BLANKET_TEMP },
-      fr: { life: 1, temp: INITIAL_BLANKET_TEMP },
-      rl: { life: 1, temp: INITIAL_BLANKET_TEMP },
-      rr: { life: 1, temp: INITIAL_BLANKET_TEMP },
+      fl: { life: 1, temp: startTemp },
+      fr: { life: 1, temp: startTemp },
+      rl: { life: 1, temp: startTemp },
+      rr: { life: 1, temp: startTemp },
     },
     avgLife: 1,
-    maxTemp: INITIAL_BLANKET_TEMP,
-    status: 'cold',
+    maxTemp: startTemp,
+    status: freshFromBlankets ? 'optimal' : 'cold',
     cliffEmitted: false,
     overheatEmitted: false,
     overheatCooldown: 0,

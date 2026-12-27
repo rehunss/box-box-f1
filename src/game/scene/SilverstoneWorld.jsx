@@ -127,6 +127,13 @@ function clonePitState(ps) {
     waitingForBox: Boolean(ps.waitingForBox),
     releaseClearProgress: ps.releaseClearProgress ?? 0,
     unsafeReleaseHold: Boolean(ps.unsafeReleaseHold),
+    unplannedEntry: Boolean(ps.unplannedEntry),
+    lateBoxCalled: Boolean(ps.lateBoxCalled),
+    canLateBox: Boolean(ps.canLateBox),
+    unplannedScrambleTimer: ps.unplannedScrambleTimer ?? 0,
+    unplannedScrambleDuration: ps.unplannedScrambleDuration ?? 0,
+    repairingWing: Boolean(ps.repairingWing),
+    repairingBodywork: Boolean(ps.repairingBodywork),
   };
 }
 
@@ -137,6 +144,8 @@ function cloneDamage(dmg) {
     rearWing: dmg.rearWing ?? 0,
     sidepods: dmg.sidepods ?? 0,
     floor: dmg.floor ?? 0,
+    body: dmg.body ?? 0,
+    detached: dmg.detached ? { ...dmg.detached } : { frontWing: false, rearWing: false, sidepodLeft: false, sidepodRight: false },
     suspension: dmg.suspension ? { ...dmg.suspension } : { fl: 0, fr: 0, rl: 0, rr: 0 },
     punctures: dmg.punctures ? { ...dmg.punctures } : { fl: false, fr: false, rl: false, rr: false },
     totalDamage: dmg.totalDamage ?? 0,

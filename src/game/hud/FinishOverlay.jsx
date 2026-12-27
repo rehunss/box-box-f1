@@ -1,6 +1,7 @@
 import React from 'react';
 import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
 import { PodiumScene } from '../scene/PodiumScene.jsx';
+import { AdSlot } from './AdSlot.jsx';
 import {
   DARK_PANEL,
   HUD_FONT,
@@ -558,6 +559,10 @@ export function FinishOverlay({
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>☕ SUPPORT</span>
           </button>
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: '6px' }}>
+          <AdSlot slotId="finish-banner" screen="finish" compact />
         </div>
       </div>
     </div>

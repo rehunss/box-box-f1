@@ -26,6 +26,45 @@ function getCornerResult(cornerResults, idx) {
 export function PitStopOverlay({ pitState, palette, onPitAction }) {
   const phase = pitState?.phase ?? 'none';
 
+  // High-contrast Unplanned Pit Entry banner ("Forgot to press BOX")
+  if (pitState?.unplannedEntry && (phase === 'pit_lane_in' || phase === 'pit_lane_out')) {
+    const canLate = Boolean(pitState?.canLateBox);
+    return (
+      <div
+        data-testid="unplanned-pit-banner"
+        style={{
+          position: 'fixed',
+          top: '132px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 44,
+          pointerEvents: 'none',
+          maxWidth: '92vw',
+        }}
+      >
+        <div
+          style={{
+            ...cardStyle,
+            background: '#ef4444',
+            color: '#ffffff',
+            padding: '9px 18px',
+            boxShadow: `6px 6px 0 ${INK}`,
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ ...unskewStyle, fontSize: '14px', fontWeight: 900, letterSpacing: '0.09em', color: '#fef08a' }}>
+            UNPLANNED PIT! CREW NOT READY (+4.2s PANIC DELAY)
+          </div>
+          <div style={{ ...unskewStyle, fontSize: '11px', fontWeight: 800, letterSpacing: '0.06em', marginTop: '2px' }}>
+            {canLate
+              ? 'PRESS [B] NOW TO WARN CREW (+1.8s INSTEAD)!'
+              : 'CREW SCRAMBLING TO FIND YOUR TYRES!'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Sleek double-stack waiting pill if teammate occupies the box
   if (phase === 'entering_box' && pitState?.waitingForBox) {
     return (
@@ -60,6 +99,8 @@ export function PitStopOverlay({ pitState, palette, onPitAction }) {
   if (phase !== 'servicing' && phase !== 'releasing') return null;
 
   const isReleasing = phase === 'releasing';
+  const scrambleTimer = Math.max(0, Number(pitState?.unplannedScrambleTimer ?? 0));
+  const isPanicking = phase === 'servicing' && scrambleTimer > 0;
   const stopTimer = Number.isFinite(pitState?.stopTimer) ? pitState.stopTimer : 0;
   const activeIdx = Math.max(0, Math.min(3, pitState?.activeCornerIndex ?? 0));
   const cursor = Math.max(0, Math.min(1, pitState?.cursor ?? 0.5));
@@ -228,6 +269,34 @@ export function PitStopOverlay({ pitState, palette, onPitAction }) {
               }}
             >
               GO! GO! GO!
+            </div>
+          ) : isPanicking ? (
+            <div
+              data-testid="pit-panic-card"
+              style={{
+                background: '#ef4444',
+                color: '#fef08a',
+                border: `3px solid ${INK}`,
+                borderRadius: '7px',
+                padding: '12px 14px',
+                textAlign: 'center',
+                boxShadow: `3px 3px 0 ${INK}, 0 0 18px rgba(239, 68, 68, 0.85)`,
+              }}
+            >
+              <div style={{ fontSize: '14px', fontWeight: 900, letterSpacing: '0.07em', lineHeight: 1.15 }}>
+                CREW PANIC! HUNTING FOR TYRES... {scrambleTimer.toFixed(1)}s
+              </div>
+              <div
+                style={{
+                  fontSize: '10.5px',
+                  fontWeight: 800,
+                  letterSpacing: '0.08em',
+                  color: '#ffffff',
+                  marginTop: '4px',
+                }}
+              >
+                NEXT TIME PRESS [B] BEFORE VALE!
+              </div>
             </div>
           ) : (
             <>

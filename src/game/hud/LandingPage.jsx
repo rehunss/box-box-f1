@@ -4,6 +4,7 @@ import { getRosterEntry } from '../sim/roster.js';
 import { ShowcaseCarScene } from '../scene/ShowcaseCarScene.jsx';
 import { HUD_FONT, INK } from './hudTheme.js';
 import { useViewport } from './useViewport.js';
+import { AdSlot } from './AdSlot.jsx';
 
 export function LandingPage({
   teamId = 'ferrari',
@@ -16,6 +17,7 @@ export function LandingPage({
   onOpenSettings,
   onOpenFeedback,
   onOpenSupport,
+  onOpenInfo,
 }) {
   const palette = getTeamPalette(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -229,7 +231,7 @@ export function LandingPage({
         </nav>
       </div>
 
-      {/* Subtle corner Support + Feedback pills (clear of logo and 4 actions) */}
+      {/* Subtle corner Support + Feedback + Info pills (clear of logo and 4 actions) */}
       <div
         data-testid="landing-corner-actions"
         style={{
@@ -239,7 +241,7 @@ export function LandingPage({
                 top: `calc(${padY} + env(safe-area-inset-top, 0px))`,
                 flexDirection: 'column',
                 alignItems: 'flex-end',
-                gap: '6px',
+                gap: '5px',
               }
             : {
                 bottom: `calc(${padY} + env(safe-area-inset-bottom, 0px))`,
@@ -255,11 +257,34 @@ export function LandingPage({
       >
         <button
           type="button"
+          data-testid="landing-info-btn"
+          onClick={() => onOpenInfo && onOpenInfo()}
+          style={{
+            minHeight: isPortrait ? '28px' : '34px',
+            padding: isPortrait ? '4px 10px' : '6px 12px',
+            borderRadius: '18px',
+            border: '1.5px solid rgba(56, 189, 248, 0.45)',
+            background: 'rgba(15, 22, 32, 0.78)',
+            backdropFilter: 'blur(8px)',
+            color: '#38bdf8',
+            fontFamily: 'inherit',
+            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontWeight: 900,
+            letterSpacing: '0.09em',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          INFO
+        </button>
+
+        <button
+          type="button"
           data-testid="landing-support-btn"
           onClick={() => onOpenSupport && onOpenSupport()}
           style={{
-            minHeight: isPortrait ? '30px' : '34px',
-            padding: isPortrait ? '5px 10px' : '6px 13px',
+            minHeight: isPortrait ? '28px' : '34px',
+            padding: isPortrait ? '4px 10px' : '6px 13px',
             borderRadius: '18px',
             border: '1.5px solid rgba(255, 221, 0, 0.55)',
             background: 'rgba(15, 22, 32, 0.82)',
@@ -281,8 +306,8 @@ export function LandingPage({
           data-testid="landing-feedback-btn"
           onClick={() => onOpenFeedback && onOpenFeedback()}
           style={{
-            minHeight: isPortrait ? '30px' : '34px',
-            padding: isPortrait ? '5px 10px' : '6px 13px',
+            minHeight: isPortrait ? '28px' : '34px',
+            padding: isPortrait ? '4px 10px' : '6px 13px',
             borderRadius: '18px',
             border: '1.5px solid rgba(255, 255, 255, 0.22)',
             background: 'rgba(15, 22, 32, 0.78)',
@@ -298,6 +323,20 @@ export function LandingPage({
         >
           FEEDBACK
         </button>
+      </div>
+
+      {/* Zero-interference bottom-center AdSlot (hidden when ads mode is 'off') */}
+      <div
+        style={{
+          position: 'fixed',
+          bottom: `calc(${isPortrait ? 12 : 18}px + env(safe-area-inset-bottom, 0px))`,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          zIndex: 14,
+          pointerEvents: 'none',
+        }}
+      >
+        <AdSlot slotId="landing-footer" screen="landing" compact={isPortrait} />
       </div>
     </main>
   );

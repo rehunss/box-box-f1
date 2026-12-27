@@ -52,6 +52,8 @@ export function DrivingFx({ stateRef }) {
     sparkAcc: 0,
     surfaceAcc: 0,
     smokeAcc: 0,
+    radiatorSmokeAcc: 0,
+    lastImpactSeq: 0,
     seed: 1337,
     dummy: new Object3D(),
     color: new Color(),
@@ -185,6 +187,90 @@ export function DrivingFx({ stateRef }) {
           b: 0.14,
         });
       }
+    }
+
+    // 1c. Impact carbon-fiber debris burst + titanium sparks on realistic collisions
+    const imp = s.damage?.lastImpactEvent;
+    if (!imp || (imp.seq ?? 0) < state.lastImpactSeq) {
+      state.lastImpactSeq = 0;
+    }
+    if (s.physicsMode === 'realistic' && imp && imp.seq > state.lastImpactSeq) {
+      state.lastImpactSeq = imp.seq;
+      const sideSign = imp.side === 'left' ? 1 : -1;
+      const baseLz = imp.zone === 'front' ? 2.2 : (imp.zone === 'rear' ? -2.3 : 0.0);
+      const baseLx = imp.zone === 'side' ? sideSign * 0.92 : sideSign * 0.42;
+      const count = 14 + Math.floor(rand() * 7); // 14-20 pieces
+      for (let i = 0; i < count; i += 1) {
+        const isSpark = i % 3 === 0;
+        const lx = baseLx + (rand() - 0.5) * 0.55;
+        const ly = 0.25 + rand() * 0.45;
+        const lz = baseLz + (rand() - 0.5) * 0.65;
+        fromCarLocal(state.tmpPos, s, lx, ly, lz);
+
+        const scatterOut = -sideSign * (1.8 + rand() * 5.2) + (rand() - 0.5) * 4.0;
+        const scatterBack = -(2.5 + rand() * 8.5);
+        const vx = carVx * 0.48 + scatterOut * cosH + scatterBack * sinH;
+        const vz = carVz * 0.48 - scatterOut * sinH + scatterBack * cosH;
+        const vy = 2.2 + rand() * 4.8;
+
+        if (isSpark) {
+          spawn(state.tmpPos.x, state.tmpPos.y, state.tmpPos.z, vx, vy, vz, {
+            life: 0.22 + rand() * 0.16,
+            size: 0.055 + rand() * 0.04,
+            grow: -0.05,
+            stretch: 2.8,
+            gravity: -15,
+            drag: 1.5,
+            r: 1.0,
+            g: 0.72 + rand() * 0.2,
+            b: 0.22,
+          });
+        } else {
+          const shade = 0.88 + rand() * 0.24;
+          spawn(state.tmpPos.x, state.tmpPos.y, state.tmpPos.z, vx, vy, vz, {
+            life: 0.55 + rand() * 0.40,
+            size: 0.075 + rand() * 0.065,
+            grow: 0.0,
+            stretch: 1.4,
+            gravity: -12.5,
+            drag: 1.8,
+            r: 0.14 * shade,
+            g: 0.15 * shade,
+            b: 0.18 * shade,
+          });
+        }
+      }
+    }
+
+    // 1d. Continuous dark-grey radiator smoke wisps on damaged sidepods/body in realistic mode
+    const heavyBodyDamage = s.physicsMode === 'realistic' && ((s.damage?.sidepods ?? 0) >= 45 || (s.damage?.body ?? 0) >= 45);
+    if (heavyBodyDamage) {
+      state.radiatorSmokeAcc += dt * (12 + Math.min(14, absSpeed * 0.22));
+      while (state.radiatorSmokeAcc >= 1) {
+        state.radiatorSmokeAcc -= 1;
+        const smokeSide = s.damage?.detached?.sidepodLeft && !s.damage?.detached?.sidepodRight
+          ? 1
+          : (s.damage?.detached?.sidepodRight && !s.damage?.detached?.sidepodLeft ? -1 : (rand() < 0.5 ? -1 : 1));
+        fromCarLocal(state.tmpPos, s, smokeSide * 0.48, 0.56, -0.78 + (rand() - 0.5) * 0.45);
+        const spread = (rand() - 0.5) * 1.4;
+        const back = -(1.2 + rand() * 2.4);
+        const vx = carVx * 0.18 + spread * cosH + back * sinH;
+        const vz = carVz * 0.18 - spread * sinH + back * cosH;
+        const shade = 0.85 + rand() * 0.3;
+        spawn(state.tmpPos.x, state.tmpPos.y, state.tmpPos.z, vx, 1.05 + rand() * 1.15, vz, {
+          life: 0.55 + rand() * 0.35,
+          size: 0.12 + rand() * 0.08,
+          grow: 0.52,
+          stretch: 1.0,
+          gravity: 0.65,
+          drag: 3.2,
+          r: 0.28 * shade,
+          g: 0.30 * shade,
+          b: 0.33 * shade,
+        });
+      }
+    } else {
+      state.radiatorSmokeAcc = 0;
     }
 
     // 2. Gravel spray / Grass dust behind rear wheels when moving (|speed| > 8)

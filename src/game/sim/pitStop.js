@@ -81,6 +81,13 @@ export function createCarPitState(defaultNextCompound = 'medium') {
     unsafeReleaseHold: false,
     pitExitMergeTimer: 0,
     repairingWing: false,
+    repairingBodywork: false,
+    unplannedEntry: false,
+    unplannedPassBoxEmitted: false,
+    unplannedScrambleTimer: 0,
+    unplannedScrambleDuration: 0,
+    lateBoxCalled: false,
+    canLateBox: false,
     jackLift: 0,
     fumbleSparks: 0,
     waitingForBox: false,
@@ -131,6 +138,7 @@ function applyCornerResult(pitState, result, eventBus, raceTime, teamId, isPlaye
 
 export function triggerPitWheelAction(pitState, eventBus = null, raceTime = 0, teamId = 'ferrari') {
   if (!pitState || pitState.phase !== 'servicing') return null;
+  if ((pitState.unplannedScrambleTimer || 0) > 0) return null;
   if (pitState.activeCornerIndex >= 4 || pitState.hitLockout > 0) return null;
 
   const c = pitState.cursor;
@@ -434,12 +442,17 @@ export function stepCarPitStop(entry, raceState, dt, track, eventBus = null) {
       }
     }
 
+    if (pit.unplannedEntry) {
+      pit.canLateBox = pit.along < box.enterAlong - 12;
+    }
+
     if (
       (!occupied[entry.teamId] || occupied[entry.teamId] === entry.id) &&
       pit.along >= box.enterAlong
     ) {
       occupied[entry.teamId] = entry.id;
       pit.phase = 'entering_box';
+      pit.canLateBox = false;
     }
 
     const pose = SILVERSTONE_PIT_LANE.samplePit(pit.along, pit.laneOffset);
@@ -485,13 +498,58 @@ export function stepCarPitStop(entry, raceState, dt, track, eventBus = null) {
       pit.releaseLight = 'red';
       pit.releaseClearTimer = 0;
       pit.releaseClearProgress = 0;
-      // Realistic mode: nose-cone replacement adds +5.5s when frontWing >= 35
-      const needsWingRepair =
-        raceState.physicsMode === 'realistic' && (state.damage?.frontWing ?? 0) >= 35;
+      // Realistic mode: wing / bodywork repair hold when any part >= 30%
+      const dmg = state.damage;
+      const isReal = raceState.physicsMode === 'realistic';
+      const needsWingRepair = isReal && (dmg?.frontWing ?? 0) >= 30;
+      const needsBodyRepair =
+        isReal &&
+        ((dmg?.rearWing ?? 0) >= 30 ||
+          (dmg?.sidepods ?? 0) >= 30 ||
+          (dmg?.body ?? 0) >= 30 ||
+          (dmg?.floor ?? 0) >= 30);
       pit.repairingWing = needsWingRepair;
-      pit.extraHoldTimer = needsWingRepair ? 5.5 : 0;
+      pit.repairingBodywork = needsBodyRepair;
+      const repairHold =
+        needsWingRepair && needsBodyRepair
+          ? 7.5
+          : needsWingRepair || needsBodyRepair
+            ? 5.5
+            : 0;
+      pit.extraHoldTimer = repairHold;
+
+      if (pit.unplannedEntry) {
+        pit.unplannedScrambleDuration = 4.2;
+        pit.unplannedScrambleTimer = 4.2;
+        eventBus?.emit(
+          'unplannedPitPanic',
+          {
+            isPlayer: Boolean(entry.isPlayer),
+            teamId: entry.teamId,
+            delaySeconds: 4.2,
+          },
+          raceState.raceTime,
+        );
+      } else if (pit.lateBoxCalled) {
+        pit.unplannedScrambleDuration = 1.8;
+        pit.unplannedScrambleTimer = 1.8;
+        eventBus?.emit(
+          'unplannedPitPanic',
+          {
+            isPlayer: Boolean(entry.isPlayer),
+            teamId: entry.teamId,
+            delaySeconds: 1.8,
+            lateCall: true,
+          },
+          raceState.raceTime,
+        );
+      } else {
+        pit.unplannedScrambleDuration = 0;
+        pit.unplannedScrambleTimer = 0;
+      }
+
       pit.aiServiceDuration =
-        2.2 + ((entry.number * 17) % 12) * 0.09 + (needsWingRepair ? 5.5 : 0);
+        2.2 + ((entry.number * 17) % 12) * 0.09 + repairHold;
     }
 
     syncCarToPitPose(state, steeredPose, pit.speed, dt, steeredPose.steerAngle);
@@ -504,6 +562,19 @@ export function stepCarPitStop(entry, raceState, dt, track, eventBus = null) {
     occupied[entry.teamId] = entry.id;
     pit.stopTimer += dt;
     pit.speed = 0;
+
+    // Comedic crew panic scramble pause: car stays on the deck, jack lowered, wheel gun locked!
+    if ((pit.unplannedScrambleTimer || 0) > 0) {
+      pit.unplannedScrambleTimer = Math.max(0, pit.unplannedScrambleTimer - dt);
+      pit.jackLift = 0;
+      pit.releaseLight = 'red';
+      const pose = SILVERSTONE_PIT_LANE.samplePit(box.along, STOP_LANE_REL);
+      syncCarToPitPose(state, pose, 0, dt, 0);
+      state.pitJackLift = 0;
+      updatePitLapProgress(entry, prevAlong, prevProgress, raceState, track, dt, eventBus);
+      return true;
+    }
+
     pit.jackLift = clamp(pit.jackLift + dt * 5.2, 0, 1);
 
     let doneServicing = false;
@@ -544,13 +615,20 @@ export function stepCarPitStop(entry, raceState, dt, track, eventBus = null) {
       const resolvedCompound = entry.isPlayer
         ? pit.nextCompound
         : resolveAiNextCompound(entry, raceState);
-      setCarCompound(state, resolvedCompound);
+      setCarCompound(state, resolvedCompound, { freshFromBlankets: true });
       if (state.damage) {
         repairDamageInPit(state.damage, {
-          repairFrontWing: Boolean(pit.repairingWing || raceState.physicsMode === 'realistic'),
+          repairFrontWing: true,
+          repairAllBodywork: raceState.physicsMode === 'realistic',
         });
       }
       pit.repairingWing = false;
+      pit.repairingBodywork = false;
+      pit.unplannedEntry = false;
+      pit.unplannedScrambleTimer = 0;
+      pit.unplannedScrambleDuration = 0;
+      pit.lateBoxCalled = false;
+      pit.canLateBox = false;
       pit.nextCompound = resolvedCompound;
       pit.pitStopsCompleted += 1;
       pit.lastStopTime = pit.stopTimer;
@@ -683,6 +761,14 @@ export function stepCarPitStop(entry, raceState, dt, track, eventBus = null) {
       pit.releaseClearTimer = 0;
       pit.releaseClearProgress = 0;
       pit.unsafeReleaseHold = false;
+      pit.unplannedEntry = false;
+      pit.unplannedPassBoxEmitted = false;
+      pit.unplannedScrambleTimer = 0;
+      pit.unplannedScrambleDuration = 0;
+      pit.lateBoxCalled = false;
+      pit.canLateBox = false;
+      pit.repairingWing = false;
+      pit.repairingBodywork = false;
       pit.pitExitMergeTimer = 2.2;
       state.inPit = false;
       state.pitPhase = 'none';

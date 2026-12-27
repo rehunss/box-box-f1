@@ -206,11 +206,17 @@ export function createInitialCarState(
   return state;
 }
 
-export function setCarCompound(state, compound = 'soft') {
+export function setCarCompound(state, compound = 'soft', { freshFromBlankets = false } = {}) {
   if (!state) return state;
-  const freshTyres = createTyreState(compound);
+  const freshTyres = createTyreState(compound, { freshFromBlankets });
   state.tyres = freshTyres;
   state.compound = freshTyres.compound;
+  if (freshFromBlankets && state.damage?.punctures) {
+    state.damage.punctures.fl = false;
+    state.damage.punctures.fr = false;
+    state.damage.punctures.rl = false;
+    state.damage.punctures.rr = false;
+  }
   return state;
 }
 

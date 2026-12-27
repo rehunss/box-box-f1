@@ -10,13 +10,24 @@ export function createDamageState() {
     rearWing: 0,
     sidepods: 0,
     floor: 0,
+    body: 0,
     suspension: { fl: 0, fr: 0, rl: 0, rr: 0 },
     punctures: { fl: false, fr: false, rl: false, rr: false },
+    detached: {
+      frontWing: false,
+      rearWing: false,
+      sidepodLeft: false,
+      sidepodRight: false,
+    },
+    lastImpactEvent: null,
     totalDamage: 0,
     emittedFlags: {
       frontWing: false,
       rearWing: false,
       sidepods: false,
+      frontWingDetached: false,
+      rearWingDetached: false,
+      bodyworkDestruction: false,
     },
     punctureCooldown: 0,
   };
@@ -29,6 +40,7 @@ export function cloneDamageState(d) {
     rearWing: d.rearWing ?? 0,
     sidepods: d.sidepods ?? 0,
     floor: d.floor ?? 0,
+    body: d.body ?? 0,
     suspension: {
       fl: d.suspension?.fl ?? 0,
       fr: d.suspension?.fr ?? 0,
@@ -41,6 +53,13 @@ export function cloneDamageState(d) {
       rl: Boolean(d.punctures?.rl),
       rr: Boolean(d.punctures?.rr),
     },
+    detached: {
+      frontWing: Boolean(d.detached?.frontWing),
+      rearWing: Boolean(d.detached?.rearWing),
+      sidepodLeft: Boolean(d.detached?.sidepodLeft),
+      sidepodRight: Boolean(d.detached?.sidepodRight),
+    },
+    lastImpactEvent: d.lastImpactEvent ? { ...d.lastImpactEvent } : null,
     totalDamage: d.totalDamage ?? 0,
   };
 }
@@ -54,11 +73,12 @@ function recomputeTotalDamage(damage) {
     0.25;
   const puncCount = SUSPENSION_KEYS.filter((k) => damage.punctures[k]).length;
   damage.totalDamage = clamp(
-    damage.frontWing * 0.30 +
-      damage.rearWing * 0.25 +
-      damage.sidepods * 0.18 +
-      damage.floor * 0.12 +
-      suspAvg * 0.15 +
+    damage.frontWing * 0.26 +
+      damage.rearWing * 0.22 +
+      damage.sidepods * 0.16 +
+      damage.floor * 0.10 +
+      (damage.body || 0) * 0.12 +
+      suspAvg * 0.14 +
       puncCount * 18,
     0,
     100,
@@ -77,6 +97,25 @@ export function applyImpactDamage(
     return damage;
   }
 
+  if (!damage.detached) {
+    damage.detached = {
+      frontWing: false,
+      rearWing: false,
+      sidepodLeft: false,
+      sidepodRight: false,
+    };
+  }
+  if (!damage.emittedFlags) {
+    damage.emittedFlags = {
+      frontWing: false,
+      rearWing: false,
+      sidepods: false,
+      frontWingDetached: false,
+      rearWingDetached: false,
+      bodyworkDestruction: false,
+    };
+  }
+
   const baseSeverity = clamp((impactSpeed - 3.0) * (type === 'wall' ? 2.2 : 1.7), 0, 58);
   const absF = Math.abs(localForward);
   const absL = Math.abs(localLateral);
@@ -86,6 +125,15 @@ export function applyImpactDamage(
 
   const isFront = localForward >= 0;
   const isLeft = localLateral >= 0;
+  const zone = fFrac >= lFrac ? (isFront ? 'front' : 'rear') : 'side';
+
+  damage.lastImpactEvent = {
+    seq: (damage.lastImpactEvent?.seq || 0) + 1,
+    zone,
+    side: isLeft ? 'left' : 'right',
+    severity: Math.round(baseSeverity),
+    time: raceTime,
+  };
 
   if (fFrac >= 0.35 && isFront) {
     damage.frontWing = clamp(damage.frontWing + baseSeverity * (0.65 + 0.65 * fFrac), 0, 100);
@@ -106,6 +154,38 @@ export function applyImpactDamage(
     const rKey = isLeft ? 'rl' : 'rr';
     damage.suspension[fKey] = clamp(damage.suspension[fKey] + baseSeverity * 0.42, 0, 100);
     damage.suspension[rKey] = clamp(damage.suspension[rKey] + baseSeverity * 0.32, 0, 100);
+  }
+
+  if (impactSpeed > 11) {
+    damage.body = clamp((damage.body || 0) + baseSeverity * 0.32, 0, 100);
+  }
+
+  // Detach thresholds
+  if (damage.frontWing >= 78 && !damage.detached.frontWing) {
+    damage.detached.frontWing = true;
+    if (isPlayer && !damage.emittedFlags.frontWingDetached) {
+      damage.emittedFlags.frontWingDetached = true;
+      eventBus?.emit('wingDetached', { part: 'frontWing', isPlayer: true }, raceTime);
+    }
+  }
+  if (damage.rearWing >= 82 && !damage.detached.rearWing) {
+    damage.detached.rearWing = true;
+    if (isPlayer && !damage.emittedFlags.rearWingDetached) {
+      damage.emittedFlags.rearWingDetached = true;
+      eventBus?.emit('wingDetached', { part: 'rearWing', isPlayer: true }, raceTime);
+    }
+  }
+  if (damage.sidepods >= 65 && lFrac >= 0.35) {
+    if (isLeft) damage.detached.sidepodLeft = true;
+    else damage.detached.sidepodRight = true;
+    if (isPlayer && !damage.emittedFlags.bodyworkDestruction) {
+      damage.emittedFlags.bodyworkDestruction = true;
+      eventBus?.emit(
+        'bodyworkDestruction',
+        { part: 'sidepods', amount: Math.round(damage.sidepods), isPlayer: true },
+        raceTime,
+      );
+    }
   }
 
   // Severe impact puncture risk (> 18 m/s)
@@ -196,7 +276,6 @@ export function getDamagePhysicsModifiers(damage) {
   const leftSusp = ((damage.suspension?.fl || 0) + (damage.suspension?.rl || 0)) * 0.5 / 100;
   const rightSusp = ((damage.suspension?.fr || 0) + (damage.suspension?.rr || 0)) * 0.5 / 100;
 
-  // Positive steerPull pulls LEFT, negative pulls RIGHT
   const puncturePull = (puncFl || puncRl ? 0.08 : 0) - (puncFr || puncRr ? 0.08 : 0);
   const steerPull = clamp((leftSusp - rightSusp) * 0.14 + puncturePull, -0.18, 0.18);
 
@@ -217,24 +296,72 @@ export function getDamagePhysicsModifiers(damage) {
   };
 }
 
-export function repairDamageInPit(damage, { repairFrontWing = true } = {}) {
-  if (!damage) return { wingRepaired: false, extraRepairSeconds: 0 };
+export function repairDamageInPit(
+  damage,
+  { repairFrontWing = true, repairAllBodywork = false } = {},
+) {
+  if (!damage) {
+    return { wingRepaired: false, bodyworkRepaired: false, extraRepairSeconds: 0 };
+  }
 
   let wingRepaired = false;
-  if (repairFrontWing && damage.frontWing >= 35) {
+  let bodyworkRepaired = false;
+  let heavyParts = 0;
+
+  if ((repairFrontWing && damage.frontWing >= 30) || (repairAllBodywork && damage.frontWing > 0)) {
+    if (damage.frontWing >= 30) {
+      wingRepaired = true;
+      heavyParts += 1;
+    }
     damage.frontWing = 0;
-    if (damage.emittedFlags) damage.emittedFlags.frontWing = false;
-    wingRepaired = true;
+  }
+
+  if (repairAllBodywork) {
+    if (damage.rearWing >= 30) {
+      bodyworkRepaired = true;
+      heavyParts += 1;
+    }
+    if (damage.sidepods >= 30 || (damage.body || 0) >= 30 || damage.floor >= 30) {
+      bodyworkRepaired = true;
+      heavyParts += 1;
+    }
+    damage.rearWing = 0;
+    damage.sidepods = 0;
+    damage.floor = 0;
+    damage.body = 0;
+    for (let i = 0; i < SUSPENSION_KEYS.length; i += 1) {
+      damage.suspension[SUSPENSION_KEYS[i]] = 0;
+    }
   }
 
   for (let i = 0; i < SUSPENSION_KEYS.length; i += 1) {
     damage.punctures[SUSPENSION_KEYS[i]] = false;
   }
+
+  if (damage.detached) {
+    damage.detached.frontWing = false;
+    damage.detached.rearWing = false;
+    damage.detached.sidepodLeft = false;
+    damage.detached.sidepodRight = false;
+  }
+  if (damage.emittedFlags) {
+    damage.emittedFlags.frontWing = false;
+    damage.emittedFlags.rearWing = false;
+    damage.emittedFlags.sidepods = false;
+    damage.emittedFlags.frontWingDetached = false;
+    damage.emittedFlags.rearWingDetached = false;
+    damage.emittedFlags.bodyworkDestruction = false;
+  }
+
   damage.punctureCooldown = 2.0;
   recomputeTotalDamage(damage);
 
+  const extraRepairSeconds =
+    heavyParts === 0 ? 0 : heavyParts === 1 ? 5.5 : 7.5;
+
   return {
     wingRepaired,
-    extraRepairSeconds: wingRepaired ? 5.5 : 0,
+    bodyworkRepaired,
+    extraRepairSeconds,
   };
 }

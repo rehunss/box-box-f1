@@ -31,6 +31,7 @@ import { FinishOverlay } from './game/hud/FinishOverlay.jsx';
 import { SettingsModal } from './game/hud/SettingsModal.jsx';
 import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
 import { SupportModal } from './game/hud/SupportModal.jsx';
+import { InfoLegalModal } from './game/hud/InfoLegalModal.jsx';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
@@ -174,6 +175,40 @@ function mapEventToToast(evt, snapshot, now, fallbackSeq) {
   const expiresAt = now + TOAST_DURATION_MS;
 
   switch (evt.type) {
+    case 'unplannedPitEntry':
+      return {
+        id,
+        title: 'UNPLANNED PIT! CREW SCRAMBLING (+4.2s)',
+        subtitle: 'PRESS [B] BEFORE VALE TO WARN CREW',
+        tone: 'danger',
+        expiresAt,
+      };
+    case 'unplannedPitPanic':
+      return {
+        id,
+        title: 'WHERE ARE THE TYRES?! CREW PANICKING!',
+        subtitle: 'UNPLANNED STOP — HOLD POSITION IN BOX',
+        tone: 'danger',
+        expiresAt,
+      };
+    case 'latePitCall':
+      return {
+        id,
+        title: 'LATE BOX CALL!',
+        subtitle: 'CREW SCRAMBLING (+1.6s DELAY)',
+        tone: 'warn',
+        expiresAt,
+      };
+    case 'wingDetached': {
+      const part = data.part === 'rearWing' ? 'REAR WING' : 'FRONT WING';
+      return {
+        id,
+        title: `${part} DETACHED!`,
+        subtitle: 'BOX FOR REPAIRS IMMEDIATELY',
+        tone: 'danger',
+        expiresAt,
+      };
+    }
     case 'checkeredFlag':
       return {
         id,
@@ -420,6 +455,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
   const [teamId, setTeamId] = useState('ferrari');
@@ -1059,7 +1095,8 @@ export function App() {
         !pausedRef.current &&
         !settingsOpen &&
         !feedbackOpen &&
-        !supportOpen,
+        !supportOpen &&
+        !infoOpen,
     );
     inputRef.current = controller;
     return () => {
@@ -1086,11 +1123,13 @@ export function App() {
         !paused &&
         !settingsOpen &&
         !feedbackOpen &&
-        !supportOpen,
+        !supportOpen &&
+        !infoOpen,
     );
-  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen]);
 
   const inMenuNav =
+    infoOpen ||
     supportOpen ||
     feedbackOpen ||
     settingsOpen ||
@@ -1101,7 +1140,9 @@ export function App() {
     hud?.racePhase === 'finished';
 
   const handleMenuBack = useCallback(() => {
-    if (supportOpen) {
+    if (infoOpen) {
+      setInfoOpen(false);
+    } else if (supportOpen) {
       setSupportOpen(false);
     } else if (feedbackOpen) {
       setFeedbackOpen(false);
@@ -1115,7 +1156,7 @@ export function App() {
     } else if (screen === 'menu') {
       handleHome();
     }
-  }, [supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
+  }, [infoOpen, supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
 
   const handleMenuTabPrev = useCallback(() => {
     if (settingsOpen) {
@@ -1175,6 +1216,13 @@ export function App() {
     />
   ) : null;
 
+  const infoModalEl = infoOpen ? (
+    <InfoLegalModal
+      open={infoOpen}
+      onClose={() => setInfoOpen(false)}
+    />
+  ) : null;
+
   const menuGlyphBarEl = showMenuGlyphBar ? (
     <ControllerMenuBar
       family={mockGlyphOverride?.family || menuNav.glyphFamily}
@@ -1196,10 +1244,12 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFeedback={() => setFeedbackOpen(true)}
           onOpenSupport={() => setSupportOpen(true)}
+          onOpenInfo={() => setInfoOpen(true)}
         />
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
+        {infoModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1237,6 +1287,7 @@ export function App() {
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
+        {infoModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1267,6 +1318,7 @@ export function App() {
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
+        {infoModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1376,6 +1428,7 @@ export function App() {
       {settingsModalEl}
       {feedbackModalEl}
       {supportModalEl}
+      {infoModalEl}
       {menuGlyphBarEl}
     </main>
   );

@@ -11,6 +11,7 @@ import {
   unskewStyle,
 } from './hudTheme.js';
 import { useViewport } from './useViewport.js';
+import { AdSlot } from './AdSlot.jsx';
 
 export function MultiplayerLobby({
   lobbyState,
@@ -695,6 +696,9 @@ export function MultiplayerLobby({
             </div>
           </>
         )}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'center', marginTop: '8px' }}>
+        <AdSlot slotId="lobby-banner" screen="lobby" compact={vp.isPortrait} />
       </div>
     </main>
   );

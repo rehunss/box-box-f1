@@ -302,6 +302,102 @@ export const RADIO_SCRIPTS = Object.freeze({
       { role: 'driver', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'steam', text: 'Tell them to skip the pencils and just hand over the trophy!' },
     ],
   ],
+  unplannedPitEntry: [
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'exclaim', text: 'WAIT—YOU ARE COMING IN?! NOBODY PRESSED BOX! WAKE UP THE TYRE GUYS!' },
+      { role: 'driver', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'JUST CHANGE THEM! I AM ALREADY IN THE PIT LANE!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'steam', text: 'Code red! Unannounced pit stop! The slicks are still zipped inside the blankets!' },
+      { role: 'driver', mood: 'CONFUSED', expression: 'shock', sweat: 0.85, cueType: 'question', text: 'Well unzip them faster! Press B? Too late for regrets!' },
+    ],
+    [
+      { role: 'engineer', mood: 'CONFUSED', expression: 'shock', sweat: 0.85, cueType: 'question', text: 'Why are you heading for our box?! Half the mechanics are mid-sandwich!' },
+      { role: 'driver', mood: 'SMUG', expression: 'grin', sweat: 0.85, cueType: 'radio', text: 'Tell them lunch break is over — surprise pit stop!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'IN IN IN — no wait, we did NOT call you! Grab whatever tyres you see!' },
+      { role: 'driver', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'question', text: 'Please confirm they are at least Formula 1 tyres!' },
+    ],
+  ],
+  unplannedPitPanic: [
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'exclaim', text: 'WHERE ARE THE SOFT TYRES?! LUIGI IS STILL HOLDING AN ESPRESSO! +4 SECONDS!' },
+      { role: 'driver', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'steam', text: 'PUT DOWN THE ESPRESSO AND PICK UP A WHEEL GUN!!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'steam', text: 'STOP RUNNING IN CIRCLES! GRAB THE FRONT-LEFT! NO, THE OTHER LEFT!' },
+      { role: 'driver', mood: 'CONFUSED', expression: 'shock', sweat: 0.85, cueType: 'question', text: 'Are my mechanics doing interpretive dance around the jack?!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'Chaos in the box! Blankets flying! Somebody dropped a socket under the car!' },
+    ],
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'tired', sweat: 0.85, cueType: 'exclaim', text: 'I have been sitting here long enough to grow a mustache! HURRY UP!' },
+      { role: 'engineer', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'steam', text: 'Almost there! Next time press B BEFORE Vale, I am begging you!' },
+    ],
+  ],
+  unplannedPitPassBox: [
+    [
+      { role: 'engineer', mood: 'DEADPAN', expression: 'tired', sweat: 0, cueType: 'radio', text: 'Wave to the crew! Press B before Vale next lap if you want actual tyres.' },
+    ],
+    [
+      { role: 'engineer', mood: 'SMUG', expression: 'grin', sweat: 0, cueType: 'radio', text: 'Lovely drive-through rehearsal. Zero bolts touched, zero problems solved.' },
+    ],
+    [
+      { role: 'engineer', mood: 'DEADPAN', expression: 'focus', sweat: 0, cueType: 'radio', text: 'Empty pit box admired at 80 km/h. Back on track — remember the BOX button!' },
+    ],
+  ],
+  latePitCall: [
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'exclaim', text: 'BOX BOX BOX! LAST-SECOND CHANGE OF MIND! TYRES NOW!' },
+      { role: 'engineer', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'steam', text: 'EVERYBODY DROP YOUR TEA! Unplanned scramble — +1.6s delay!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'OH CRAP, HE HIT BOX IN THE CHUTE! Mechanics sprinting with blankets!' },
+      { role: 'driver', mood: 'SMUG', expression: 'grin', sweat: 0.85, cueType: 'radio', text: 'Call it strategic spontaneity! Keep the wheel guns warm!' },
+    ],
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'Sorry guys! Panic-slammed B! Please have four round things ready!' },
+      { role: 'engineer', mood: 'CONFUSED', expression: 'shock', sweat: 0.85, cueType: 'question', text: 'Working on it! Currently locating the front-right jackman!' },
+    ],
+  ],
+  wingDetached: [
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'exclaim', text: 'UH — my wing just overtook me in the opposite direction!' },
+      { role: 'engineer', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'steam', text: 'Confirmed zero wing attached! BOX immediately, drive like it is ice!' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'exclaim', text: 'Wing sheared clean off! Weight reduction: achieved. Grip: deleted.' },
+      { role: 'driver', mood: 'CONFUSED', expression: 'strain', sweat: 0.85, cueType: 'question', text: 'Is this the ultimate low-drag setup we discussed?!' },
+    ],
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'exclaim', text: 'That loud bang was expensive, wasn’t it?!' },
+      { role: 'engineer', mood: 'DEADPAN', expression: 'tired', sweat: 0.85, cueType: 'radio', text: 'Half a million pounds just became trackside confetti. Box this lap.' },
+    ],
+    [
+      { role: 'engineer', mood: 'CONFUSED', expression: 'shock', sweat: 0.85, cueType: 'steam', text: 'Marshal just flagged down your wing in sector 2! Limp back to the box!' },
+      { role: 'driver', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'exclaim', text: 'Turning the wheel is now purely a philosophical suggestion!' },
+    ],
+  ],
+  bodyworkDestruction: [
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'steam', text: 'Sidepod is smoking like a barbecue! My mirrors are full of carbon!' },
+      { role: 'engineer', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'exclaim', text: 'Heavy bodywork destruction! Box for full composite surgery!' },
+    ],
+    [
+      { role: 'engineer', mood: 'SMUG', expression: 'tired', sweat: 0.85, cueType: 'radio', text: 'The aero department just collectively handed in their notice.' },
+      { role: 'driver', mood: 'CONFUSED', expression: 'strain', sweat: 0.85, cueType: 'question', text: 'Tell them open-concept sidepods are very modern this season!' },
+    ],
+    [
+      { role: 'driver', mood: 'PANIC', expression: 'fear', sweat: 0.85, cueType: 'exclaim', text: 'Something expensive is rattling inside my cockpit!' },
+      { role: 'engineer', mood: 'DEADPAN', expression: 'focus', sweat: 0.85, cueType: 'radio', text: 'Copy, that is the budget cap crying. Bring it straight to the mechanics.' },
+    ],
+    [
+      { role: 'engineer', mood: 'PANIC', expression: 'shock', sweat: 0.85, cueType: 'steam', text: 'Radiator smoke visible on TV feed! Keep revs gentle until pit lane!' },
+      { role: 'driver', mood: 'SMUG', expression: 'relief', sweat: 0.85, cueType: 'radio', text: 'Relax, it is just tactical smokescreen defense against P2.' },
+    ],
+  ],
   manualComplain: [
     [
       { role: 'driver', mood: 'PANIC', expression: 'strain', sweat: 0.85, cueType: 'steam', text: 'GP2 engine! GP2! Aargh!' },

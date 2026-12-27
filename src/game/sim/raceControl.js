@@ -475,19 +475,46 @@ export function getRaceClassification(raceState) {
 export function togglePitRequest(raceState, eventBus = null) {
   const player = raceState?.cars?.[raceState.playerIndex];
   if (!player?.pitState) return false;
-  player.pitState.pitRequested = !player.pitState.pitRequested;
-  if (player.pitState.pitRequested) {
+  const pit = player.pitState;
+
+  if (pit.phase === 'pit_lane_in' && pit.unplannedEntry) {
+    const box = SILVERSTONE_PIT_LANE.getTeamPitBox(player.teamId);
+    if (pit.along < box.enterAlong - 12) {
+      pit.unplannedEntry = false;
+      pit.pitRequested = true;
+      pit.lateBoxCalled = true;
+      pit.canLateBox = false;
+      eventBus?.emit(
+        'latePitCall',
+        {
+          isPlayer: true,
+          team: player.teamId.toUpperCase(),
+          teamId: player.teamId,
+          nextCompound: pit.nextCompound,
+        },
+        raceState.raceTime,
+      );
+      return true;
+    }
+    pit.unplannedEntry = true;
+    pit.canLateBox = false;
+    return false;
+  }
+
+  pit.pitRequested = !pit.pitRequested;
+  if (pit.pitRequested) {
     eventBus?.emit(
       'pitBoxConfirmed',
       {
+        isPlayer: true,
         team: player.teamId.toUpperCase(),
         teamId: player.teamId,
-        nextCompound: player.pitState.nextCompound,
+        nextCompound: pit.nextCompound,
       },
       raceState.raceTime,
     );
   }
-  return player.pitState.pitRequested;
+  return pit.pitRequested;
 }
 
 export function selectNextPitCompound(raceState, compound = 'medium') {
@@ -1013,6 +1040,7 @@ export function stepRace(
           z: carEntry.state.z,
         })
       ) {
+        const wasRequested = Boolean(carEntry.pitState.pitRequested);
         const pitProj = SILVERSTONE_PIT_LANE.projectToPitLane(carEntry.state.x, carEntry.state.z);
         assignSafePitEntrySlot(
           carEntry,
@@ -1021,6 +1049,21 @@ export function stepRace(
           Math.max(8, Math.abs(carEntry.state.speed)),
           false,
         );
+        if (!wasRequested) {
+          carEntry.pitState.unplannedEntry = true;
+          carEntry.pitState.unplannedPassBoxEmitted = false;
+          carEntry.pitState.lateBoxCalled = false;
+          carEntry.pitState.canLateBox = true;
+          eventBus?.emit(
+            'unplannedPitEntry',
+            {
+              isPlayer: true,
+              team: carEntry.teamId.toUpperCase(),
+              teamId: carEntry.teamId,
+            },
+            raceState.raceTime,
+          );
+        }
       }
     } else {
       // AI pit strategy: staggered mandatory 1-pit-stop lap (even on Hard tyres) OR worn tyres
