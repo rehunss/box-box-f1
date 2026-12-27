@@ -36,6 +36,8 @@ export function SupportModal({
   if (!open) return null;
 
   const linkProps = support.configured ? buildSupportLinkProps(support.url) : null;
+  const globalLinkProps = support.globalUrl ? buildSupportLinkProps(support.globalUrl) : null;
+  const isSociaBuzz = support.provider?.id === 'sociabuzz';
   const qrUrl = showQr && support.configured ? buildQrImageUrl(support.url) : '';
 
   const handleCopy = () => {
@@ -160,6 +162,28 @@ export function SupportModal({
             ))}
           </div>
 
+          {isSociaBuzz && (
+            <div
+              data-testid="support-sociabuzz-note"
+              style={{
+                background: SETTINGS_THEME.card,
+                border: `2px solid ${support.provider?.accentColor || '#38bdf8'}`,
+                borderRadius: '8px',
+                padding: '9px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '4px',
+              }}
+            >
+              <div style={{ fontSize: '10px', fontWeight: 900, letterSpacing: '0.1em', color: support.provider?.accentColor || '#38bdf8' }}>
+                {support.provider?.badge || 'SOCIABUZZ'} · LOCAL &amp; GLOBAL TIPS
+              </div>
+              <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#e2e8f0', lineHeight: 1.4 }}>
+                Supports Indonesian QRIS, GoPay, OVO, DANA, bank transfer &amp; global cards.
+              </div>
+            </div>
+          )}
+
           {support.configured && linkProps ? (
             <>
               <a
@@ -187,6 +211,33 @@ export function SupportModal({
                   ☕ {String(support.label || 'Buy Me a Coffee').toUpperCase()}
                 </span>
               </a>
+
+              {globalLinkProps && (
+                <a
+                  data-testid="support-global-link"
+                  {...globalLinkProps}
+                  style={{
+                    ...cardStyle,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px',
+                    background: '#334155',
+                    color: '#f8fafc',
+                    padding: '9px 14px',
+                    fontFamily: 'inherit',
+                    fontSize: '12px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                    textDecoration: 'none',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span style={{ ...unskewStyle, display: 'inline-block' }}>
+                    {String(support.globalLabel || 'Global Support').toUpperCase()} →
+                  </span>
+                </a>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <button

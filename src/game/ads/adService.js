@@ -1,6 +1,7 @@
 import { SITE_CONFIG } from '../config/siteConfig.js';
 
 export const AD_CONSENT_STORAGE_KEY = 'boxbox_ad_consent_v1';
+export const PRIVACY_STORAGE_KEY = 'boxbox_privacy_policy_v1';
 
 export const AD_SLOT_SPECS = Object.freeze({
   'landing-footer': Object.freeze({
@@ -88,4 +89,74 @@ export function shouldRenderAdSlot(
 
 export function needsAdConsentBanner(config = SITE_CONFIG, consent = 'unset') {
   return config?.ads?.mode === 'adsense' && consent === 'unset';
+}
+
+export function loadPrivacyAccepted() {
+  const storage = getSafeStorage();
+  if (!storage) return false;
+  try {
+    const val = storage.getItem(PRIVACY_STORAGE_KEY);
+    return val === 'true' || val === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function savePrivacyAccepted(val) {
+  const accepted = Boolean(val);
+  const storage = getSafeStorage();
+  if (storage) {
+    try {
+      storage.setItem(PRIVACY_STORAGE_KEY, accepted ? 'true' : 'false');
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return accepted;
+}
+
+export function needsPrivacyGate(consentAccepted = loadPrivacyAccepted()) {
+  return !consentAccepted;
+}
+
+export function updateGoogleConsent(choice) {
+  const granted = choice === 'accepted' ? 'granted' : 'denied';
+  try {
+    if (typeof window !== 'undefined' && typeof window.gtag === 'function') {
+      window.gtag('consent', 'update', {
+        ad_storage: granted,
+        ad_user_data: granted,
+        ad_personalization: granted,
+        analytics_storage: granted,
+      });
+    }
+  } catch {
+    // Safe no-op when gtag is unavailable
+  }
+}
+
+export function clearAllLocalGameData() {
+  const storage = getSafeStorage();
+  if (!storage) return [];
+  const keysToRemove = new Set([AD_CONSENT_STORAGE_KEY, PRIVACY_STORAGE_KEY]);
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (typeof key === 'string' && key.startsWith('boxbox_')) {
+        keysToRemove.add(key);
+      }
+    }
+  } catch {
+    // Proceed with known keys
+  }
+  const removed = [];
+  for (const key of keysToRemove) {
+    try {
+      storage.removeItem(key);
+      removed.push(key);
+    } catch {
+      // Ignore individual removal errors
+    }
+  }
+  return removed;
 }

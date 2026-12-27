@@ -31,7 +31,8 @@ test('Step 13 — siteConfig defaults & deeply frozen structure', () => {
 
   assert.equal(cfg.features.hasTurnRelay, false);
   assert.equal(cfg.features.hasFeedback, false);
-  assert.equal(cfg.features.hasSupport, false);
+  assert.equal(cfg.features.hasSupport, true);
+  assert.equal(cfg.support.url, 'https://sociabuzz.com/rehuns');
   assert.equal(cfg.features.hasAds, false);
 
   assert.deepEqual(cfg.multiplayer.turnIceServers, []);

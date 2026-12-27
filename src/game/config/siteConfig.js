@@ -68,10 +68,14 @@ export function createSiteConfig(env = {}) {
   const feedbackEndpoint = sanitizeHttpUrl(src.VITE_FEEDBACK_ENDPOINT);
   const feedbackUrl = sanitizeHttpUrl(src.VITE_FEEDBACK_URL);
 
-  const supportUrl = sanitizeHttpUrl(src.VITE_SUPPORT_URL);
+  const supportUrl = sanitizeHttpUrl(src.VITE_SUPPORT_URL) || 'https://sociabuzz.com/rehuns';
   const supportLabel = (typeof src.VITE_SUPPORT_LABEL === 'string' && src.VITE_SUPPORT_LABEL.trim())
     ? src.VITE_SUPPORT_LABEL.trim()
-    : 'Buy Me a Coffee';
+    : 'Support on SociaBuzz';
+  const supportGlobalUrl = sanitizeHttpUrl(src.VITE_SUPPORT_GLOBAL_URL);
+  const supportGlobalLabel = (typeof src.VITE_SUPPORT_GLOBAL_LABEL === 'string' && src.VITE_SUPPORT_GLOBAL_LABEL.trim())
+    ? src.VITE_SUPPORT_GLOBAL_LABEL.trim()
+    : '';
 
   const adsMode = normalizeAdsMode(src.VITE_ADS_MODE);
   const adsenseClient = typeof src.VITE_ADSENSE_CLIENT === 'string' ? src.VITE_ADSENSE_CLIENT.trim() : '';
@@ -101,6 +105,8 @@ export function createSiteConfig(env = {}) {
     support: {
       url: supportUrl,
       label: supportLabel,
+      globalUrl: supportGlobalUrl,
+      globalLabel: supportGlobalLabel,
     },
     ads: {
       mode: adsMode,

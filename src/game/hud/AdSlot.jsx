@@ -6,6 +6,7 @@ import {
   needsAdConsentBanner,
   saveAdConsent,
   shouldRenderAdSlot,
+  updateGoogleConsent,
 } from '../ads/adService.js';
 import { INK } from './hudTheme.js';
 
@@ -26,6 +27,7 @@ export function AdSlot({ slotId = 'landing-footer', screen = 'landing', compact 
 
   const handleConsent = (choice) => {
     saveAdConsent(choice);
+    updateGoogleConsent(choice);
     setConsent(choice);
   };
 

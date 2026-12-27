@@ -32,6 +32,8 @@ import { SettingsModal } from './game/hud/SettingsModal.jsx';
 import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
 import { SupportModal } from './game/hud/SupportModal.jsx';
 import { InfoLegalModal } from './game/hud/InfoLegalModal.jsx';
+import { PrivacyConsentGate } from './game/hud/PrivacyConsentGate.jsx';
+import { loadPrivacyAccepted } from './game/ads/adService.js';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
@@ -456,6 +458,7 @@ export function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(() => !loadPrivacyAccepted());
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
   const [teamId, setTeamId] = useState('ferrari');
@@ -1096,7 +1099,8 @@ export function App() {
         !settingsOpen &&
         !feedbackOpen &&
         !supportOpen &&
-        !infoOpen,
+        !infoOpen &&
+        !privacyOpen,
     );
     inputRef.current = controller;
     return () => {
@@ -1124,20 +1128,22 @@ export function App() {
         !settingsOpen &&
         !feedbackOpen &&
         !supportOpen &&
-        !infoOpen,
+        !infoOpen &&
+        !privacyOpen,
     );
-  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen, privacyOpen]);
 
   const inMenuNav =
-    infoOpen ||
-    supportOpen ||
-    feedbackOpen ||
-    settingsOpen ||
-    paused ||
-    screen === 'landing' ||
-    screen === 'menu' ||
-    screen === 'lobby' ||
-    hud?.racePhase === 'finished';
+    !privacyOpen &&
+    (infoOpen ||
+      supportOpen ||
+      feedbackOpen ||
+      settingsOpen ||
+      paused ||
+      screen === 'landing' ||
+      screen === 'menu' ||
+      screen === 'lobby' ||
+      hud?.racePhase === 'finished');
 
   const handleMenuBack = useCallback(() => {
     if (infoOpen) {
@@ -1223,6 +1229,13 @@ export function App() {
     />
   ) : null;
 
+  const privacyGateEl = privacyOpen ? (
+    <PrivacyConsentGate
+      open={privacyOpen}
+      onComplete={() => setPrivacyOpen(false)}
+    />
+  ) : null;
+
   const menuGlyphBarEl = showMenuGlyphBar ? (
     <ControllerMenuBar
       family={mockGlyphOverride?.family || menuNav.glyphFamily}
@@ -1250,6 +1263,7 @@ export function App() {
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {privacyGateEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1288,6 +1302,7 @@ export function App() {
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {privacyGateEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1319,6 +1334,7 @@ export function App() {
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {privacyGateEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1429,6 +1445,7 @@ export function App() {
       {feedbackModalEl}
       {supportModalEl}
       {infoModalEl}
+      {privacyGateEl}
       {menuGlyphBarEl}
     </main>
   );

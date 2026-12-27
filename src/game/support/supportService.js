@@ -1,6 +1,6 @@
 import { SITE_CONFIG, sanitizeHttpUrl } from '../config/siteConfig.js';
 
-export const DEFAULT_SUPPORT_LABEL = 'Buy Me a Coffee';
+export const DEFAULT_SUPPORT_LABEL = 'Support on SociaBuzz';
 
 export function detectSupportProvider(rawUrl) {
   const clean = sanitizeHttpUrl(rawUrl);
@@ -19,6 +19,33 @@ export function detectSupportProvider(rawUrl) {
     const host = parsed.hostname.toLowerCase();
     const path = parsed.pathname.toLowerCase();
 
+    if (host === 'sociabuzz.com' || host.endsWith('.sociabuzz.com')) {
+      return Object.freeze({
+        id: 'sociabuzz',
+        name: 'SociaBuzz',
+        accentColor: '#10b981',
+        textColor: '#0e1319',
+        badge: 'SOCIABUZZ',
+      });
+    }
+    if (host === 'saweria.co' || host.endsWith('.saweria.co')) {
+      return Object.freeze({
+        id: 'saweria',
+        name: 'Saweria',
+        accentColor: '#f59e0b',
+        textColor: '#0e1319',
+        badge: 'SAWERIA',
+      });
+    }
+    if (host === 'trakteer.id' || host.endsWith('.trakteer.id')) {
+      return Object.freeze({
+        id: 'trakteer',
+        name: 'Trakteer',
+        accentColor: '#be1e2d',
+        textColor: '#ffffff',
+        badge: 'TRAKTEER',
+      });
+    }
     if (host === 'buymeacoffee.com' || host.endsWith('.buymeacoffee.com')) {
       return Object.freeze({
         id: 'buymeacoffee',
@@ -72,15 +99,19 @@ export function getSupportInfo(config = SITE_CONFIG) {
   const url = sanitizeHttpUrl(config?.support?.url || '');
   const rawLabel = typeof config?.support?.label === 'string' ? config.support.label.trim() : '';
   const label = rawLabel || DEFAULT_SUPPORT_LABEL;
+  const globalUrl = sanitizeHttpUrl(config?.support?.globalUrl || '');
+  const globalLabel = typeof config?.support?.globalLabel === 'string' ? config.support.globalLabel.trim() : '';
 
   return Object.freeze({
     configured: Boolean(url),
     url,
     label,
+    globalUrl,
+    globalLabel,
     provider: detectSupportProvider(url),
     headline: 'FUEL THE NEXT TRACK',
     subtitle:
-      'BOX BOX is 100% free & serverless. Tips help cover domain fees and build new circuits!',
+      'BOX BOX is 100% free & serverless. Tips via QRIS/e-wallets & global cards on SociaBuzz help cover domain fees and build new circuits!',
   });
 }
 

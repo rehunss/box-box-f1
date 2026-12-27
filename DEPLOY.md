@@ -79,3 +79,20 @@ After changing environment variables in Cloudflare Pages, trigger a new deployme
    Compress-Archive -Path .\dist\* -DestinationPath .\boxbox-html5.zip -Force
    ```
 3. Upload `boxbox-html5.zip` to itch.io with **Kind of project:** `HTML`, enable **This file will be played in the browser**, and check **SharedArrayBuffer** only if needed (not required).
+
+## 6. Step 18 — Feedback Inbox, Indonesian Payments & TURN Hygiene
+
+### Feedback Admin Inbox
+- **GitHub Issues (default):** Leave `VITE_FEEDBACK_ENDPOINT` empty and point `VITE_FEEDBACK_URL` at your repository's Issues page so players can submit structured bug reports without running a backend.
+- **Managed form inbox:** Set `VITE_FEEDBACK_ENDPOINT` to a **Formspree** endpoint or **Tally** form URL for direct submissions into a private inbox.
+- **Discord webhook relay:** Deploy a small **Cloudflare Worker** that validates/rate-limits `POST` requests and forwards them to a Discord webhook secret (never put raw Discord webhook URLs in `VITE_*` variables).
+
+### Indonesian Payments (Support Button)
+- **Default live link:** `VITE_SUPPORT_URL` defaults to `https://sociabuzz.com/rehuns` (`Support on SociaBuzz`), supporting QRIS, local e-wallets, and global cards.
+- **Supported auto-detected providers:** `sociabuzz.com` (SociaBuzz), `saweria.co` (Saweria), `trakteer.id` (Trakteer), plus `buymeacoffee.com`, `ko-fi.com`, `github.com/*/sponsors`, and `patreon.com`.
+- **Optional secondary global link:** Set `VITE_SUPPORT_GLOBAL_URL` and `VITE_SUPPORT_GLOBAL_LABEL` if you want to expose an additional international tip link alongside SociaBuzz.
+
+### TURN Credential Hygiene
+- Because `VITE_TURN_*` variables are inlined into the client bundle at build time, **never** commit long-lived personal or billing credentials to git.
+- Prefer **short-lived / ephemeral TURN credentials** (e.g., Cloudflare Calls / metered TURN REST tokens or scoped project keys with rate/bandwidth caps) and rotate them periodically.
+- Only configure `VITE_TURN_URLS` (`turns:` / `turn:` / `stun:`) when testing or serving strict-NAT multiplayer; leave blank for STUN-only P2P.

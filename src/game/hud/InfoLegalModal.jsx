@@ -1,5 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { loadAdConsent, saveAdConsent } from '../ads/adService.js';
+import {
+  clearAllLocalGameData,
+  loadAdConsent,
+  saveAdConsent,
+  updateGoogleConsent,
+} from '../ads/adService.js';
 import { HUD_FONT, INK, SETTINGS_THEME, cardStyle, unskewStyle } from './hudTheme.js';
 
 const TABS = [
@@ -11,9 +16,13 @@ const TABS = [
 export function InfoLegalModal({ open = false, onClose }) {
   const [tab, setTab] = useState('rules');
   const [consent, setConsent] = useState(() => loadAdConsent());
+  const [dataCleared, setDataCleared] = useState(false);
 
   useEffect(() => {
-    if (!open) return undefined;
+    if (!open) {
+      setDataCleared(false);
+      return undefined;
+    }
     setConsent(loadAdConsent());
     const onKeyDown = (event) => {
       if (event.key === 'Escape') {
@@ -30,7 +39,14 @@ export function InfoLegalModal({ open = false, onClose }) {
 
   const setAdConsent = (val) => {
     saveAdConsent(val);
+    updateGoogleConsent(val);
     setConsent(val);
+  };
+
+  const handleClearData = () => {
+    clearAllLocalGameData();
+    setConsent(loadAdConsent());
+    setDataCleared(true);
   };
 
   return (
@@ -204,7 +220,16 @@ export function InfoLegalModal({ open = false, onClose }) {
                 <strong>Local Storage Only:</strong> Your personal lap records, graphics/audio settings, and controller mappings stay locally in your browser.
               </div>
               <div>
-                <strong>Peer-to-Peer Multiplayer:</strong> Lobbies connect directly between browsers over WebRTC (Trystero). No account or central game database stores your race history.
+                <strong>Peer-to-Peer Multiplayer (WebRTC):</strong> Lobbies connect directly between browsers over WebRTC (Trystero), which may expose your IP address to other players in the same lobby. No central game database stores your race history.
+              </div>
+              <div>
+                <strong>Lazy QR Lookup:</strong> When you open the Support modal, no external QR request is made until you explicitly click &ldquo;SHOW MOBILE QR&rdquo;, which loads the code from <code style={{ color: '#38bdf8' }}>api.qrserver.com</code>.
+              </div>
+              <div>
+                <strong>Feedback Inbox:</strong> Optional feedback submissions are only sent when you submit the Feedback modal form.
+              </div>
+              <div>
+                <strong>External Support (SociaBuzz):</strong> Tip links such as SociaBuzz (<code style={{ color: '#ffd22b' }}>sociabuzz.com/rehuns</code>) open externally under that provider&apos;s own privacy policy.
               </div>
               <div
                 style={{
@@ -227,7 +252,7 @@ export function InfoLegalModal({ open = false, onClose }) {
                     Current choice: <strong>{consent.toUpperCase()}</strong> (ads are never shown during racing)
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     onClick={() => setAdConsent('accepted')}
@@ -262,9 +287,52 @@ export function InfoLegalModal({ open = false, onClose }) {
                       cursor: 'pointer',
                     }}
                   >
-                    DECLINE
+                    LIMITED ONLY
                   </button>
                 </div>
+              </div>
+              <div
+                style={{
+                  background: SETTINGS_THEME.card,
+                  border: `2px solid ${SETTINGS_THEME.cardBorder}`,
+                  borderRadius: '8px',
+                  padding: '10px 12px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: '11px', fontWeight: 900, color: '#f97316' }}>
+                    LOCAL DATA RESET
+                  </div>
+                  <div style={{ fontSize: '10.5px', color: dataCleared ? '#22c55e' : '#cbd5e1' }}>
+                    {dataCleared
+                      ? 'All local game records, settings, and consent data cleared.'
+                      : 'Remove saved lap records, settings, and consent flags from this browser.'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="clear-local-data-btn"
+                  onClick={handleClearData}
+                  style={{
+                    minHeight: '30px',
+                    padding: '4px 12px',
+                    borderRadius: '5px',
+                    border: `2px solid ${INK}`,
+                    background: dataCleared ? '#22c55e' : '#ef4444',
+                    color: dataCleared ? INK : '#ffffff',
+                    fontFamily: 'inherit',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {dataCleared ? 'CLEARED!' : 'CLEAR MY DATA'}
+                </button>
               </div>
             </>
           )}
