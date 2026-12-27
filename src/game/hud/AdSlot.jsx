@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { SITE_CONFIG } from '../config/siteConfig.js';
 import {
   AD_SLOT_SPECS,
@@ -10,13 +10,56 @@ import {
 } from '../ads/adService.js';
 import { INK } from './hudTheme.js';
 
+const ADSENSE_SCRIPT_ID = 'boxbox-adsense-sdk';
+
+function ensureAdsenseScript(client) {
+  if (typeof document === 'undefined' || !client) return;
+  if (document.getElementById(ADSENSE_SCRIPT_ID)) return;
+  const script = document.createElement('script');
+  script.id = ADSENSE_SCRIPT_ID;
+  script.async = true;
+  script.crossOrigin = 'anonymous';
+  script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(client)}`;
+  document.head.appendChild(script);
+}
+
 export function AdSlot({ slotId = 'landing-footer', screen = 'landing', compact = false }) {
   const [consent, setConsent] = useState(() => loadAdConsent());
+  const pushedRef = useRef(false);
   const mode = SITE_CONFIG?.ads?.mode || 'off';
+  const adsenseClient = SITE_CONFIG?.ads?.adsenseClient || '';
+  const slotMap = {
+    'landing-footer': SITE_CONFIG?.ads?.slots?.landing,
+    'lobby-banner': SITE_CONFIG?.ads?.slots?.lobby,
+    'finish-banner': SITE_CONFIG?.ads?.slots?.finish,
+  };
+  const adSlotId = slotMap[slotId] || '';
 
   useEffect(() => {
     setConsent(loadAdConsent());
   }, []);
+
+  useEffect(() => {
+    if (
+      mode !== 'adsense' ||
+      consent !== 'accepted' ||
+      screen === 'race' ||
+      screen === 'tutorial' ||
+      !adsenseClient ||
+      !adSlotId ||
+      pushedRef.current
+    ) {
+      return;
+    }
+    try {
+      ensureAdsenseScript(adsenseClient);
+      window.adsbygoogle = window.adsbygoogle || [];
+      window.adsbygoogle.push({});
+      pushedRef.current = true;
+    } catch {
+      // Ignore ad-blocker or script load errors
+    }
+  }, [mode, consent, screen, adsenseClient, adSlotId]);
 
   if (mode === 'off' || screen === 'race' || screen === 'tutorial') {
     return null;
@@ -124,13 +167,7 @@ export function AdSlot({ slotId = 'landing-footer', screen = 'landing', compact 
   }
 
   // AdSense mode (only reached when consent === 'accepted' and IDs are configured)
-  const slotMap = {
-    'landing-footer': SITE_CONFIG?.ads?.slots?.landing,
-    'lobby-banner': SITE_CONFIG?.ads?.slots?.lobby,
-    'finish-banner': SITE_CONFIG?.ads?.slots?.finish,
-  };
-  const adSlotId = slotMap[slotId];
-  if (!adSlotId || !SITE_CONFIG?.ads?.adsenseClient) return null;
+  if (!adSlotId || !adsenseClient) return null;
 
   return (
     <div
