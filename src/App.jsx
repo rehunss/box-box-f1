@@ -30,6 +30,7 @@ import { LandingPage } from './game/hud/LandingPage.jsx';
 import { FinishOverlay } from './game/hud/FinishOverlay.jsx';
 import { SettingsModal } from './game/hud/SettingsModal.jsx';
 import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
+import { SupportModal } from './game/hud/SupportModal.jsx';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
@@ -418,6 +419,7 @@ export function App() {
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
   const [teamId, setTeamId] = useState('ferrari');
@@ -1056,7 +1058,8 @@ export function App() {
       (screenRef.current === 'race' || screenRef.current === 'tutorial') &&
         !pausedRef.current &&
         !settingsOpen &&
-        !feedbackOpen,
+        !feedbackOpen &&
+        !supportOpen,
     );
     inputRef.current = controller;
     return () => {
@@ -1079,11 +1082,16 @@ export function App() {
 
   useEffect(() => {
     inputRef.current?.setRaceKeysEnabled?.(
-      (screen === 'race' || screen === 'tutorial') && !paused && !settingsOpen && !feedbackOpen,
+      (screen === 'race' || screen === 'tutorial') &&
+        !paused &&
+        !settingsOpen &&
+        !feedbackOpen &&
+        !supportOpen,
     );
-  }, [screen, paused, settingsOpen, feedbackOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen]);
 
   const inMenuNav =
+    supportOpen ||
     feedbackOpen ||
     settingsOpen ||
     paused ||
@@ -1093,7 +1101,9 @@ export function App() {
     hud?.racePhase === 'finished';
 
   const handleMenuBack = useCallback(() => {
-    if (feedbackOpen) {
+    if (supportOpen) {
+      setSupportOpen(false);
+    } else if (feedbackOpen) {
       setFeedbackOpen(false);
     } else if (settingsOpen) {
       setSettingsOpen(false);
@@ -1105,7 +1115,7 @@ export function App() {
     } else if (screen === 'menu') {
       handleHome();
     }
-  }, [feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
+  }, [supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
 
   const handleMenuTabPrev = useCallback(() => {
     if (settingsOpen) {
@@ -1140,6 +1150,7 @@ export function App() {
       onUpdateSettings={handleUpdateSettings}
       onResetDefaults={handleResetSettings}
       onOpenFeedback={() => setFeedbackOpen(true)}
+      onOpenSupport={() => setSupportOpen(true)}
       onClose={() => setSettingsOpen(false)}
     />
   ) : null;
@@ -1154,6 +1165,13 @@ export function App() {
         screen,
         glyphFamily: resolvedFamily,
       }}
+    />
+  ) : null;
+
+  const supportModalEl = supportOpen ? (
+    <SupportModal
+      open={supportOpen}
+      onClose={() => setSupportOpen(false)}
     />
   ) : null;
 
@@ -1177,9 +1195,11 @@ export function App() {
           onStartTutorial={handleStartTutorial}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFeedback={() => setFeedbackOpen(true)}
+          onOpenSupport={() => setSupportOpen(true)}
         />
         {settingsModalEl}
         {feedbackModalEl}
+        {supportModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1216,6 +1236,7 @@ export function App() {
         />
         {settingsModalEl}
         {feedbackModalEl}
+        {supportModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1245,6 +1266,7 @@ export function App() {
         />
         {settingsModalEl}
         {feedbackModalEl}
+        {supportModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1314,6 +1336,7 @@ export function App() {
         onGraphicsToggle={handleGraphicsToggle}
         onRacingLineToggle={handleRacingLineToggle}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSupport={() => setSupportOpen(true)}
         onManualRadio={handleManualRadio}
         onMuteToggle={handleMuteToggle}
         onCameraCycle={handleCameraCycle}
@@ -1347,10 +1370,12 @@ export function App() {
           onHome={handleHome}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFeedback={() => setFeedbackOpen(true)}
+          onOpenSupport={() => setSupportOpen(true)}
         />
       )}
       {settingsModalEl}
       {feedbackModalEl}
+      {supportModalEl}
       {menuGlyphBarEl}
     </main>
   );

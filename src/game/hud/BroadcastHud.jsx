@@ -39,6 +39,7 @@ export function BroadcastHud({
   onGraphicsToggle,
   onRacingLineToggle,
   onOpenSettings,
+  onOpenSupport,
   onManualRadio,
   onMuteToggle,
   onCameraCycle,
@@ -295,6 +296,7 @@ export function BroadcastHud({
           onGraphicsToggle={onGraphicsToggle}
           onRacingLineToggle={onRacingLineToggle}
           onOpenSettings={onOpenSettings}
+          onOpenSupport={onOpenSupport}
           onResume={onPauseToggle}
           onRestartRace={onRestartRace}
           onBackToGarage={onBackToGarage}

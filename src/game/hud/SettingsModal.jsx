@@ -138,6 +138,7 @@ export function SettingsModal({
   onUpdateSettings,
   onResetDefaults,
   onOpenFeedback,
+  onOpenSupport,
   onClose,
 }) {
   const [internalTab, setInternalTab] = useState('graphics');
@@ -1019,7 +1020,27 @@ export function SettingsModal({
           <span style={{ fontSize: '10.5px', fontWeight: 900, color: '#22e568', letterSpacing: '0.08em' }}>
             {resetFeedback}
           </span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              data-testid="settings-support-btn"
+              onClick={() => onOpenSupport && onOpenSupport()}
+              style={{
+                minHeight: '34px',
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: `2px solid ${INK}`,
+                background: '#ffdd00',
+                color: INK,
+                fontFamily: 'inherit',
+                fontSize: '10.5px',
+                fontWeight: 900,
+                letterSpacing: '0.07em',
+                cursor: 'pointer',
+              }}
+            >
+              ☕ SUPPORT
+            </button>
             <button
               type="button"
               data-testid="settings-feedback-btn"

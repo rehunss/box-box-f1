@@ -26,6 +26,7 @@ export function PauseOverlay({
   onBackToGarage,
   onHome,
   onOpenSettings,
+  onOpenSupport,
   onCameraCycle,
   onAeroModeToggle,
 }) {
@@ -152,6 +153,25 @@ export function PauseOverlay({
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>SETTINGS (GRAPHICS / PAD / AUDIO)</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="pause-support-btn"
+            onClick={handleAction(onOpenSupport)}
+            style={{
+              ...cardStyle,
+              background: '#ffdd00',
+              color: INK,
+              padding: '8px 14px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '12px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>☕ BUY ME A COFFEE</span>
           </button>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>

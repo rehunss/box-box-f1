@@ -15,6 +15,7 @@ export function LandingPage({
   onStartTutorial,
   onOpenSettings,
   onOpenFeedback,
+  onOpenSupport,
 }) {
   const palette = getTeamPalette(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -228,35 +229,76 @@ export function LandingPage({
         </nav>
       </div>
 
-      {/* Subtle corner Feedback pill (clear of logo and 4 actions) */}
-      <button
-        type="button"
-        data-testid="landing-feedback-btn"
-        onClick={() => onOpenFeedback && onOpenFeedback()}
+      {/* Subtle corner Support + Feedback pills (clear of logo and 4 actions) */}
+      <div
+        data-testid="landing-corner-actions"
         style={{
           position: 'fixed',
           ...(isPortrait
-            ? { top: `calc(${padY} + env(safe-area-inset-top, 0px))` }
-            : { bottom: `calc(${padY} + env(safe-area-inset-bottom, 0px))` }),
+            ? {
+                top: `calc(${padY} + env(safe-area-inset-top, 0px))`,
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                gap: '6px',
+              }
+            : {
+                bottom: `calc(${padY} + env(safe-area-inset-bottom, 0px))`,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: '8px',
+              }),
           right: `calc(${padX} + env(safe-area-inset-right, 0px))`,
           zIndex: 15,
-          minHeight: '34px',
-          padding: '6px 13px',
-          borderRadius: '18px',
-          border: '1.5px solid rgba(255, 255, 255, 0.22)',
-          background: 'rgba(15, 22, 32, 0.78)',
-          backdropFilter: 'blur(8px)',
-          color: '#f8fafc',
-          fontFamily: 'inherit',
-          fontSize: '10.5px',
-          fontWeight: 900,
-          letterSpacing: '0.1em',
-          cursor: 'pointer',
+          display: 'flex',
           pointerEvents: 'auto',
         }}
       >
-        FEEDBACK
-      </button>
+        <button
+          type="button"
+          data-testid="landing-support-btn"
+          onClick={() => onOpenSupport && onOpenSupport()}
+          style={{
+            minHeight: isPortrait ? '30px' : '34px',
+            padding: isPortrait ? '5px 10px' : '6px 13px',
+            borderRadius: '18px',
+            border: '1.5px solid rgba(255, 221, 0, 0.55)',
+            background: 'rgba(15, 22, 32, 0.82)',
+            backdropFilter: 'blur(8px)',
+            color: '#ffdd00',
+            fontFamily: 'inherit',
+            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontWeight: 900,
+            letterSpacing: '0.09em',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          ☕ SUPPORT
+        </button>
+
+        <button
+          type="button"
+          data-testid="landing-feedback-btn"
+          onClick={() => onOpenFeedback && onOpenFeedback()}
+          style={{
+            minHeight: isPortrait ? '30px' : '34px',
+            padding: isPortrait ? '5px 10px' : '6px 13px',
+            borderRadius: '18px',
+            border: '1.5px solid rgba(255, 255, 255, 0.22)',
+            background: 'rgba(15, 22, 32, 0.78)',
+            backdropFilter: 'blur(8px)',
+            color: '#f8fafc',
+            fontFamily: 'inherit',
+            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontWeight: 900,
+            letterSpacing: '0.09em',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          FEEDBACK
+        </button>
+      </div>
     </main>
   );
 }
