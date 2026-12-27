@@ -15,6 +15,7 @@ const ADSENSE_SCRIPT_ID = 'boxbox-adsense-sdk';
 function ensureAdsenseScript(client) {
   if (typeof document === 'undefined' || !client) return;
   if (document.getElementById(ADSENSE_SCRIPT_ID)) return;
+  if (document.querySelector('script[src*="pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"]')) return;
   const script = document.createElement('script');
   script.id = ADSENSE_SCRIPT_ID;
   script.async = true;
