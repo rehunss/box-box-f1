@@ -1,0 +1,527 @@
+import React from 'react';
+import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
+import { PodiumScene } from '../scene/PodiumScene.jsx';
+import {
+  DARK_PANEL,
+  HUD_FONT,
+  INK,
+  PANEL_BG,
+  cardStyle,
+  formatLapTime,
+  formatStandingGap,
+  getSafeColorOnDark,
+  unskewStyle,
+} from './hudTheme.js';
+
+const AWARD_TONES = {
+  purple: { border: '#a855f7', badge: '#a855f7', fg: '#ffffff' },
+  gold: { border: '#f5c842', badge: '#f5c842', fg: INK },
+  green: { border: '#22c55e', badge: '#22c55e', fg: INK },
+  danger: { border: '#ef4444', badge: '#ef4444', fg: '#ffffff' },
+  warn: { border: '#f97316', badge: '#f97316', fg: '#ffffff' },
+  info: { border: '#38bdf8', badge: '#38bdf8', fg: INK },
+};
+
+export function FinishOverlay({
+  hud,
+  teamId = 'ferrari',
+  awards = [],
+  radioHistory = [],
+  newRecords = {},
+  onRaceAgain,
+  onTeamGarage,
+  onHome,
+  onOpenSettings,
+}) {
+  const palette = getTeamPalette(teamId);
+  const standings = Array.isArray(hud?.standings) ? hud.standings : [];
+  const leader = standings[0] ?? null;
+  const topThree = standings.slice(0, 3);
+  const playerRow = standings.find((r) => r.isPlayer) ?? null;
+  const playerPosition = hud?.playerPosition ?? playerRow?.position ?? 11;
+  const fieldSize = hud?.totalCars ?? (standings.length > 0 ? standings.length : 22);
+  const bestLapTime = hud?.bestLapTime ?? playerRow?.bestLapTime ?? null;
+  const fastestPit = hud?.playerStats?.fastestPitStop ?? hud?.pitState?.lastStopTime ?? null;
+  const raceTime = playerRow?.finishTime ?? hud?.raceTime ?? 0;
+  const missedMandatoryPit = Boolean(hud?.missedMandatoryPit ?? playerRow?.missedMandatoryPit);
+
+  const headline =
+    playerPosition === 1
+      ? 'VICTORY!'
+      : playerPosition <= 3
+        ? 'PODIUM!'
+        : `P${playerPosition} FINISH`;
+  const headlineColor = playerPosition === 1 ? '#ffd22b' : playerPosition <= 3 ? '#38bdf8' : '#ffffff';
+
+  const highlights = Array.isArray(radioHistory) ? radioHistory.slice(-3).reverse() : [];
+
+  const handleAction = (fn) => (event) => {
+    event.currentTarget.blur();
+    if (fn) fn();
+  };
+
+  return (
+    <div
+      data-testid="race-finish-overlay"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 70,
+        fontFamily: HUD_FONT,
+        fontVariantNumeric: 'tabular-nums',
+        userSelect: 'none',
+        overflow: 'hidden',
+        background: '#121a26',
+      }}
+    >
+      {/* Live 3D Silverstone Podium Celebration + Confetti + Top-3 DriverV2 */}
+      <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
+        <PodiumScene topThree={topThree} />
+      </div>
+
+      {/* Subtle edge vignette keeping center podium hero-bright */}
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          background:
+            'radial-gradient(ellipse at 50% 48%, transparent 30%, rgba(10, 14, 22, 0.56) 100%)',
+          pointerEvents: 'none',
+          zIndex: 2,
+        }}
+      />
+
+      {/* Foreground Broadcast Layout */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 10,
+          height: '100%',
+          boxSizing: 'border-box',
+          padding: '16px 22px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          pointerEvents: 'none',
+        }}
+      >
+        {/* TOP BANNER */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '14px' }}>
+          <div
+            style={{
+              ...cardStyle,
+              background: DARK_PANEL,
+              color: '#ffffff',
+              display: 'flex',
+              alignItems: 'stretch',
+              overflow: 'hidden',
+              boxShadow: `6px 6px 0 ${INK}`,
+            }}
+          >
+            <div style={{ width: '12px', background: palette.primary }} />
+            <div style={{ ...unskewStyle, padding: '8px 18px 8px 14px', display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <div>
+                <div style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.16em', color: '#9fb0c4' }}>
+                  CHECKERED FLAG · SILVERSTONE GP
+                </div>
+                <div style={{ fontSize: '26px', fontWeight: 900, lineHeight: 1.0, color: headlineColor }}>
+                  {headline} <span style={{ color: '#cbd5e1', fontSize: '14px' }}>({fieldSize} CARS)</span>
+                </div>
+              </div>
+
+              {missedMandatoryPit && (
+                <div
+                  data-testid="missed-pit-banner"
+                  style={{
+                    background: '#ef4444',
+                    color: '#ffffff',
+                    border: `2.5px solid ${INK}`,
+                    borderRadius: '6px',
+                    padding: '4px 10px',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                  }}
+                >
+                  +30s NO-PIT PENALTY
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Summary Stat Chips + NEW RECORD Tags */}
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ ...cardStyle, background: DARK_PANEL, color: '#ffffff', padding: '6px 12px' }}>
+              <div style={unskewStyle}>
+                <div style={{ fontSize: '8.5px', fontWeight: 900, color: '#9fb0c4', letterSpacing: '0.1em' }}>
+                  RACE TIME
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 900 }}>{formatLapTime(raceTime)}</div>
+              </div>
+            </div>
+
+            <div style={{ ...cardStyle, background: DARK_PANEL, color: '#ffffff', padding: '6px 12px' }}>
+              <div style={unskewStyle}>
+                <div style={{ fontSize: '8.5px', fontWeight: 900, color: '#9fb0c4', letterSpacing: '0.1em', display: 'flex', gap: '4px', alignItems: 'center' }}>
+                  <span>BEST LAP</span>
+                  {newRecords?.bestLap && (
+                    <span style={{ background: '#ffd22b', color: INK, padding: '0 4px', borderRadius: '3px', fontSize: '7.5px' }}>
+                      NEW!
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 900, color: '#c8f542' }}>{formatLapTime(bestLapTime)}</div>
+              </div>
+            </div>
+
+            <div style={{ ...cardStyle, background: DARK_PANEL, color: '#ffffff', padding: '6px 12px' }}>
+              <div style={unskewStyle}>
+                <div style={{ fontSize: '8.5px', fontWeight: 900, color: '#9fb0c4', letterSpacing: '0.1em', display: 'flex', gap: '4px', alignItems: 'center' }}>
+                  <span>BEST PIT</span>
+                  {newRecords?.fastestPit && (
+                    <span style={{ background: '#ffd22b', color: INK, padding: '0 4px', borderRadius: '3px', fontSize: '7.5px' }}>
+                      NEW!
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '16px', fontWeight: 900, color: '#38bdf8' }}>
+                  {Number.isFinite(fastestPit) ? `${fastestPit.toFixed(2)}s` : '--.--s'}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* MIDDLE: Left Awards & Radio Highlights | Open 3D Podium Center | Right 22-Car Table */}
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '20px',
+            margin: '12px 0',
+          }}
+        >
+          {/* LEFT COLUMN: Comedy Awards + Best Team Radio Moments */}
+          <div
+            style={{
+              width: '300px',
+              maxHeight: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              overflowY: 'auto',
+              pointerEvents: 'auto',
+            }}
+          >
+            {/* Awards */}
+            <div
+              data-testid="comedy-awards-card"
+              style={{
+                background: 'rgba(18, 24, 33, 0.90)',
+                border: `3px solid ${INK}`,
+                boxShadow: `5px 5px 0 ${INK}`,
+                borderRadius: '9px',
+                overflow: 'hidden',
+                color: '#ffffff',
+              }}
+            >
+              <div
+                style={{
+                  background: '#a855f7',
+                  borderBottom: `2.5px solid ${INK}`,
+                  padding: '6px 12px',
+                  fontSize: '10.5px',
+                  fontWeight: 900,
+                  letterSpacing: '0.14em',
+                }}
+              >
+                COMEDY RACE AWARDS
+              </div>
+              <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {awards.length > 0 ? (
+                  awards.map((award) => {
+                    const tone = AWARD_TONES[award.tone] ?? AWARD_TONES.info;
+                    return (
+                      <div
+                        key={award.id}
+                        style={{
+                          background: '#1e2734',
+                          border: `2px solid ${tone.border}`,
+                          borderRadius: '6px',
+                          padding: '6px 9px',
+                          display: 'flex',
+                          gap: '8px',
+                          alignItems: 'center',
+                        }}
+                      >
+                        <span style={{ fontSize: '18px', lineHeight: 1, flexShrink: 0 }}>
+                          {award.icon || '🏆'}
+                        </span>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: '12px', fontWeight: 900, color: '#ffffff', lineHeight: 1.1 }}>
+                            {award.title}
+                          </div>
+                          <div style={{ fontSize: '9.5px', fontWeight: 700, color: '#cbd5e1', lineHeight: 1.2, marginTop: '1px' }}>
+                            {award.subtitle}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div style={{ fontSize: '11px', color: '#9fb0c4', fontWeight: 700, padding: '4px' }}>
+                    Clean Sunday drive around Silverstone!
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Best Team Radio Moments */}
+            {highlights.length > 0 && (
+              <div
+                style={{
+                  background: 'rgba(18, 24, 33, 0.90)',
+                  border: `3px solid ${INK}`,
+                  boxShadow: `5px 5px 0 ${INK}`,
+                  borderRadius: '9px',
+                  overflow: 'hidden',
+                  color: '#ffffff',
+                }}
+              >
+                <div
+                  style={{
+                    background: '#0f141b',
+                    borderBottom: `2px solid ${INK}`,
+                    padding: '5px 12px',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    letterSpacing: '0.14em',
+                    color: '#ffd22b',
+                  }}
+                >
+                  BEST TEAM RADIO MOMENTS
+                </div>
+                <div style={{ padding: '7px 9px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                  {highlights.map((item, idx) => (
+                    <div
+                      key={item.id || idx}
+                      style={{
+                        background: 'rgba(255,255,255,0.05)',
+                        borderLeft: `3px solid ${getSafeColorOnDark(palette.accent || '#ffd22b', DARK_PANEL)}`,
+                        borderRadius: '4px',
+                        padding: '4px 8px',
+                      }}
+                    >
+                      <div style={{ fontSize: '8.5px', fontWeight: 900, color: '#9fb0c4', letterSpacing: '0.09em' }}>
+                        {String(item.speaker || item.role || 'RADIO').toUpperCase()}
+                      </div>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#f8fafc', lineHeight: 1.22 }}>
+                        &ldquo;{item.text}&rdquo;
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN: Scrollable 22-Car Final Classification */}
+          <div
+            data-testid="final-classification-table"
+            style={{
+              width: '296px',
+              maxHeight: '100%',
+              background: 'rgba(18, 24, 33, 0.90)',
+              border: `3px solid ${INK}`,
+              boxShadow: `5px 5px 0 ${INK}`,
+              borderRadius: '9px',
+              overflow: 'hidden',
+              display: 'flex',
+              flexDirection: 'column',
+              color: '#ffffff',
+              pointerEvents: 'auto',
+            }}
+          >
+            <div
+              style={{
+                background: '#0f141b',
+                borderBottom: `2.5px solid ${INK}`,
+                padding: '6px 12px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '10px',
+                fontWeight: 900,
+                letterSpacing: '0.13em',
+              }}
+            >
+              <span>FINAL CLASSIFICATION</span>
+              <span style={{ color: '#9fb0c4' }}>{fieldSize} CARS</span>
+            </div>
+
+            <div
+              style={{
+                padding: '4px',
+                overflowY: 'auto',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '2px',
+              }}
+            >
+              {standings.map((row) => {
+                const rowPalette = getTeamPalette(row.teamId);
+                const isMe = Boolean(row.isPlayer);
+                return (
+                  <div
+                    key={row.id || `fin-${row.position}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '5px',
+                      padding: '3.5px 6px',
+                      borderRadius: '4px',
+                      background: isMe ? 'rgba(255, 255, 255, 0.2)' : 'rgba(255, 255, 255, 0.03)',
+                      border: isMe ? `1.5px solid ${getSafeColorOnDark(rowPalette.accent || '#ffd22b', DARK_PANEL)}` : '1.5px solid transparent',
+                      fontSize: '10.5px',
+                      flexShrink: 0,
+                    }}
+                  >
+                    <span style={{ width: '21px', fontWeight: 900, color: isMe ? '#ffd22b' : '#cbd5e1' }}>
+                      P{row.position}
+                    </span>
+                    <span
+                      style={{
+                        width: '3.5px',
+                        height: '13px',
+                        borderRadius: '1px',
+                        background: rowPalette.primary,
+                      }}
+                    />
+                    <span style={{ width: '28px', fontWeight: 900 }}>{row.code}</span>
+                    <span style={{ flex: 1, fontWeight: 700, color: '#cbd5e1', overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                      {row.driverName}
+                    </span>
+                    {row.missedMandatoryPit ? (
+                      <span
+                        style={{
+                          padding: '1px 3.5px',
+                          borderRadius: '3px',
+                          background: '#ef4444',
+                          color: '#ffffff',
+                          fontSize: '7.5px',
+                          fontWeight: 900,
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        +30s NO PIT
+                      </span>
+                    ) : row.penaltySeconds > 0 ? (
+                      <span
+                        style={{
+                          padding: '1px 3px',
+                          borderRadius: '3px',
+                          background: '#ef4444',
+                          fontSize: '7.5px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        +{row.penaltySeconds}s
+                      </span>
+                    ) : null}
+                    <span style={{ width: '48px', textAlign: 'right', fontWeight: 800, color: row.position === 1 ? '#ffd22b' : '#e2e8f0', fontSize: '9.5px' }}>
+                      {formatStandingGap(row, leader, 'leader')}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* BOTTOM-CENTER CTA BAR */}
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', pointerEvents: 'auto' }}>
+          <button
+            type="button"
+            data-testid="finish-race-again-btn"
+            onClick={handleAction(onRaceAgain)}
+            style={{
+              ...cardStyle,
+              background: '#22c55e',
+              color: INK,
+              padding: '10px 26px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '14.5px',
+              fontWeight: 900,
+              letterSpacing: '0.09em',
+              boxShadow: `5px 5px 0 ${INK}`,
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>RACE AGAIN</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-garage-btn"
+            onClick={handleAction(onTeamGarage)}
+            style={{
+              ...cardStyle,
+              background: '#f5c842',
+              color: INK,
+              padding: '10px 22px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '14px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>TEAM GARAGE</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-home-btn"
+            onClick={handleAction(onHome)}
+            style={{
+              ...cardStyle,
+              background: PANEL_BG,
+              color: INK,
+              padding: '10px 20px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '14px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>HOME</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleAction(onOpenSettings)}
+            style={{
+              ...cardStyle,
+              background: '#38bdf8',
+              color: INK,
+              padding: '10px 18px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '13.5px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>SETTINGS</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default FinishOverlay;

@@ -1,0 +1,19 @@
+{
+  "name": "BOX BOX — Browser Formula 1 Racing",
+  "short_name": "BOX BOX",
+  "description": "Free browser-based 3D Formula 1 racing with 22-car grids, arcade & realistic sim modes, pit stops, contextual team radio, and peer-to-peer multiplayer.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f151e",
+  "theme_color": "#0e1319",
+  "icons": [
+    {
+      "src": "./assets/boxbox-logo.png",
+      "type": "image/png",
+      "sizes": "906x213",
+      "purpose": "any"
+    }
+  ]
+}

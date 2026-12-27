@@ -1,0 +1,15 @@
+Silverstone Grand Prix circuit data
+
+Upstream data is TUMFTM racetrack-database, tracks/Silverstone.csv.
+https://github.com/TUMFTM/racetrack-database/blob/master/tracks/Silverstone.csv
+Source blob: fd8720941d71fa25709c1a0a2677a1d3cabbe7d6
+TUMFTM distributes the source with the GNU Lesser General Public License v3.0.
+Full texts: LGPL-3.0.txt and the GPL-3.0.txt it incorporates.
+
+Underlying centerline data: © OpenStreetMap contributors.
+https://www.openstreetmap.org/copyright
+Open Data Commons Open Database License 1.0: ODbL-1.0.txt
+
+TUMFTM-Silverstone.csv is the unchanged upstream numerical dataset. The studio
+uses its numeric rows in src/circuit/silverstone-data.js. The studio translates
+and interpolates them at runtime using src/circuit/path.js.
