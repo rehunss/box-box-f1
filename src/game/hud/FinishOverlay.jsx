@@ -32,6 +32,7 @@ export function FinishOverlay({
   onTeamGarage,
   onHome,
   onOpenSettings,
+  onOpenFeedback,
 }) {
   const palette = getTeamPalette(teamId);
   const standings = Array.isArray(hud?.standings) ? hud.standings : [];
@@ -517,6 +518,25 @@ export function FinishOverlay({
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>SETTINGS</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-feedback-btn"
+            onClick={handleAction(onOpenFeedback)}
+            style={{
+              ...cardStyle,
+              background: '#1e293b',
+              color: '#f8fafc',
+              padding: '10px 16px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '13px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>FEEDBACK</span>
           </button>
         </div>
       </div>

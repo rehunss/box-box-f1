@@ -14,6 +14,7 @@ export function LandingPage({
   onOpenLobby,
   onStartTutorial,
   onOpenSettings,
+  onOpenFeedback,
 }) {
   const palette = getTeamPalette(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -24,6 +25,9 @@ export function LandingPage({
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.repeat) return;
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (document.querySelector('[role="dialog"]')) return;
       if (event.code === 'Enter') {
         event.preventDefault();
         if (onEnterGarage) onEnterGarage();
@@ -127,7 +131,7 @@ export function LandingPage({
               data-testid="landing-logo"
               onError={() => setLogoFailed(true)}
               style={{
-                width: isPortrait ? 'clamp(220px, 68vw, 340px)' : 'clamp(240px, 34vw, 440px)',
+                width: isPortrait ? 'clamp(190px, 56vw, 240px)' : 'clamp(240px, 34vw, 440px)',
                 height: 'auto',
                 display: 'block',
                 filter: 'drop-shadow(0 8px 22px rgba(0,0,0,0.55))',
@@ -223,6 +227,36 @@ export function LandingPage({
           ))}
         </nav>
       </div>
+
+      {/* Subtle corner Feedback pill (clear of logo and 4 actions) */}
+      <button
+        type="button"
+        data-testid="landing-feedback-btn"
+        onClick={() => onOpenFeedback && onOpenFeedback()}
+        style={{
+          position: 'fixed',
+          ...(isPortrait
+            ? { top: `calc(${padY} + env(safe-area-inset-top, 0px))` }
+            : { bottom: `calc(${padY} + env(safe-area-inset-bottom, 0px))` }),
+          right: `calc(${padX} + env(safe-area-inset-right, 0px))`,
+          zIndex: 15,
+          minHeight: '34px',
+          padding: '6px 13px',
+          borderRadius: '18px',
+          border: '1.5px solid rgba(255, 255, 255, 0.22)',
+          background: 'rgba(15, 22, 32, 0.78)',
+          backdropFilter: 'blur(8px)',
+          color: '#f8fafc',
+          fontFamily: 'inherit',
+          fontSize: '10.5px',
+          fontWeight: 900,
+          letterSpacing: '0.1em',
+          cursor: 'pointer',
+          pointerEvents: 'auto',
+        }}
+      >
+        FEEDBACK
+      </button>
     </main>
   );
 }

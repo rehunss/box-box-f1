@@ -137,6 +137,7 @@ export function SettingsModal({
   onTabChange,
   onUpdateSettings,
   onResetDefaults,
+  onOpenFeedback,
   onClose,
 }) {
   const [internalTab, setInternalTab] = useState('graphics');
@@ -1018,26 +1019,48 @@ export function SettingsModal({
           <span style={{ fontSize: '10.5px', fontWeight: 900, color: '#22e568', letterSpacing: '0.08em' }}>
             {resetFeedback}
           </span>
-          <button
-            type="button"
-            data-testid="settings-reset-btn"
-            onClick={handleResetAll}
-            style={{
-              minHeight: '34px',
-              padding: '6px 14px',
-              borderRadius: '6px',
-              border: `2px solid ${INK}`,
-              background: '#ef4444',
-              color: '#ffffff',
-              fontFamily: 'inherit',
-              fontSize: '10.5px',
-              fontWeight: 900,
-              letterSpacing: '0.08em',
-              cursor: 'pointer',
-            }}
-          >
-            RESET ALL DEFAULTS
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              data-testid="settings-feedback-btn"
+              onClick={() => onOpenFeedback && onOpenFeedback()}
+              style={{
+                minHeight: '34px',
+                padding: '6px 13px',
+                borderRadius: '6px',
+                border: `2px solid ${INK}`,
+                background: '#38bdf8',
+                color: INK,
+                fontFamily: 'inherit',
+                fontSize: '10.5px',
+                fontWeight: 900,
+                letterSpacing: '0.08em',
+                cursor: 'pointer',
+              }}
+            >
+              SEND FEEDBACK
+            </button>
+            <button
+              type="button"
+              data-testid="settings-reset-btn"
+              onClick={handleResetAll}
+              style={{
+                minHeight: '34px',
+                padding: '6px 14px',
+                borderRadius: '6px',
+                border: `2px solid ${INK}`,
+                background: '#ef4444',
+                color: '#ffffff',
+                fontFamily: 'inherit',
+                fontSize: '10.5px',
+                fontWeight: 900,
+                letterSpacing: '0.08em',
+                cursor: 'pointer',
+              }}
+            >
+              RESET ALL DEFAULTS
+            </button>
+          </div>
         </div>
       </div>
     </div>

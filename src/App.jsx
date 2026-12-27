@@ -29,9 +29,11 @@ import { PreRaceMenu } from './game/hud/PreRaceMenu.jsx';
 import { LandingPage } from './game/hud/LandingPage.jsx';
 import { FinishOverlay } from './game/hud/FinishOverlay.jsx';
 import { SettingsModal } from './game/hud/SettingsModal.jsx';
+import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
+import { SITE_CONFIG } from './game/config/siteConfig.js';
 
 const TOAST_DURATION_MS = 2800;
 const MAX_VISIBLE_TOASTS = 2;
@@ -415,6 +417,7 @@ export function App() {
   const [raceMode, setRaceMode] = useState('race'); // 'race' | 'tutorial' | 'mp_host' | 'mp_client'
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
   const [teamId, setTeamId] = useState('ferrari');
@@ -1052,7 +1055,8 @@ export function App() {
     controller.setRaceKeysEnabled?.(
       (screenRef.current === 'race' || screenRef.current === 'tutorial') &&
         !pausedRef.current &&
-        !settingsOpen,
+        !settingsOpen &&
+        !feedbackOpen,
     );
     inputRef.current = controller;
     return () => {
@@ -1075,11 +1079,12 @@ export function App() {
 
   useEffect(() => {
     inputRef.current?.setRaceKeysEnabled?.(
-      (screen === 'race' || screen === 'tutorial') && !paused && !settingsOpen,
+      (screen === 'race' || screen === 'tutorial') && !paused && !settingsOpen && !feedbackOpen,
     );
-  }, [screen, paused, settingsOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen]);
 
   const inMenuNav =
+    feedbackOpen ||
     settingsOpen ||
     paused ||
     screen === 'landing' ||
@@ -1088,7 +1093,9 @@ export function App() {
     hud?.racePhase === 'finished';
 
   const handleMenuBack = useCallback(() => {
-    if (settingsOpen) {
+    if (feedbackOpen) {
+      setFeedbackOpen(false);
+    } else if (settingsOpen) {
       setSettingsOpen(false);
     } else if (paused) {
       setPaused(false);
@@ -1098,7 +1105,7 @@ export function App() {
     } else if (screen === 'menu') {
       handleHome();
     }
-  }, [settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
+  }, [feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
 
   const handleMenuTabPrev = useCallback(() => {
     if (settingsOpen) {
@@ -1132,7 +1139,21 @@ export function App() {
       onTabChange={setSettingsTabIndex}
       onUpdateSettings={handleUpdateSettings}
       onResetDefaults={handleResetSettings}
+      onOpenFeedback={() => setFeedbackOpen(true)}
       onClose={() => setSettingsOpen(false)}
+    />
+  ) : null;
+
+  const feedbackModalEl = feedbackOpen ? (
+    <FeedbackModal
+      open={feedbackOpen}
+      onClose={() => setFeedbackOpen(false)}
+      diagnosticsContext={{
+        appVersion: SITE_CONFIG?.app?.version || '0.13.0',
+        physicsMode: settings.physicsMode || 'arcade',
+        screen,
+        glyphFamily: resolvedFamily,
+      }}
     />
   ) : null;
 
@@ -1155,8 +1176,10 @@ export function App() {
           onOpenLobby={handleOpenLobby}
           onStartTutorial={handleStartTutorial}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFeedback={() => setFeedbackOpen(true)}
         />
         {settingsModalEl}
+        {feedbackModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1192,6 +1215,7 @@ export function App() {
           onBackHome={handleHome}
         />
         {settingsModalEl}
+        {feedbackModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1220,6 +1244,7 @@ export function App() {
           onStartRace={handleStartRace}
         />
         {settingsModalEl}
+        {feedbackModalEl}
         {menuGlyphBarEl}
       </>
     );
@@ -1321,9 +1346,11 @@ export function App() {
           onTeamGarage={handleBackToGarage}
           onHome={handleHome}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenFeedback={() => setFeedbackOpen(true)}
         />
       )}
       {settingsModalEl}
+      {feedbackModalEl}
       {menuGlyphBarEl}
     </main>
   );
