@@ -1,4 +1,55 @@
+import { SITE_CONFIG } from '../config/siteConfig.js';
+
 const ACTION_NAME_RE = /^[\x21-\x7e]{1,12}$/;
+const ICE_URL_RE = /^(turns?|stuns?):/i;
+const TURN_URL_RE = /^turns?:/i;
+
+export const DEFAULT_STUN_SERVERS = Object.freeze([
+  Object.freeze({
+    urls: Object.freeze(['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']),
+  }),
+]);
+
+function hasTurnRelayUrl(iceServers) {
+  if (!Array.isArray(iceServers)) return false;
+  for (let i = 0; i < iceServers.length; i += 1) {
+    const entry = iceServers[i];
+    if (!entry) continue;
+    const urls = Array.isArray(entry.urls) ? entry.urls : [entry.urls];
+    for (let j = 0; j < urls.length; j += 1) {
+      if (typeof urls[j] === 'string' && TURN_URL_RE.test(urls[j].trim())) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Builds a fresh RTC ICE server list with default STUN servers plus optional valid TURN entries.
+ */
+export function buildRtcIceServers(turnIceServers = SITE_CONFIG.multiplayer.turnIceServers) {
+  const result = [{ urls: [...DEFAULT_STUN_SERVERS[0].urls] }];
+  if (!Array.isArray(turnIceServers)) return result;
+
+  for (let i = 0; i < turnIceServers.length; i += 1) {
+    const entry = turnIceServers[i];
+    if (!entry || typeof entry !== 'object') continue;
+
+    const rawUrls = Array.isArray(entry.urls)
+      ? entry.urls
+      : (typeof entry.urls === 'string' ? [entry.urls] : []);
+    const validUrls = rawUrls
+      .filter((u) => typeof u === 'string' && ICE_URL_RE.test(u.trim()))
+      .map((u) => u.trim());
+    if (validUrls.length === 0) continue;
+
+    const cloned = { ...entry, urls: validUrls };
+    result.push(cloned);
+  }
+
+  return result;
+}
 
 function assertValidActionName(name) {
   if (typeof name !== 'string' || !ACTION_NAME_RE.test(name)) {
@@ -122,6 +173,14 @@ export function createLoopbackTransport(hub, peerId = makeFallbackPeerId()) {
       if (left) return [];
       return Array.from(knownPeers);
     },
+    getConnectionInfo() {
+      return {
+        mode: 'loopback',
+        iceServerCount: 0,
+        hasTurnRelay: false,
+        peerCount: knownPeers.size,
+      };
+    },
     onPeerJoin(cb) {
       const unsub = addListener(joinListeners, cb);
       if (!left && typeof cb === 'function') {
@@ -173,7 +232,7 @@ export function createLoopbackTransport(hub, peerId = makeFallbackPeerId()) {
  */
 export async function createTrysteroTransport(
   roomCode,
-  { appId = 'boxbox-silverstone-gp-v1', relayUrls } = {},
+  { appId = 'boxbox-silverstone-gp-v1', relayUrls, iceServers } = {},
 ) {
   const trystero = await import('trystero');
   const joinRoom = trystero.joinRoom || trystero.default?.joinRoom;
@@ -181,7 +240,12 @@ export async function createTrysteroTransport(
     throw new Error('Failed to load joinRoom from trystero.');
   }
 
-  const roomConfig = { appId };
+  const resolvedIceServers = buildRtcIceServers(iceServers);
+  const hasTurnRelay = hasTurnRelayUrl(resolvedIceServers);
+  const roomConfig = {
+    appId,
+    rtcConfig: { iceServers: resolvedIceServers },
+  };
   if (Array.isArray(relayUrls) && relayUrls.length > 0) {
     roomConfig.relayConfig = { urls: relayUrls };
   }
@@ -248,6 +312,14 @@ export async function createTrysteroTransport(
     getPeers() {
       if (left) return [];
       return Array.from(knownPeers);
+    },
+    getConnectionInfo() {
+      return {
+        mode: hasTurnRelay ? 'turn_ready' : 'p2p',
+        iceServerCount: resolvedIceServers.length,
+        hasTurnRelay,
+        peerCount: knownPeers.size,
+      };
     },
     onPeerJoin(cb) {
       const unsub = addListener(joinListeners, cb);

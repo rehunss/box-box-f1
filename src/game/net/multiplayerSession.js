@@ -98,12 +98,27 @@ function resolveUniqueSlot(preferredTeamId, preferredSlot, usedKeys) {
   return { teamId: entry.teamId, driverSlot: entry.carSlot };
 }
 
+function computeAvgPingMs(players) {
+  if (!Array.isArray(players) || players.length === 0) return 0;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < players.length; i += 1) {
+    const ping = players[i]?.pingMs;
+    if (Number.isFinite(ping) && ping > 0) {
+      sum += ping;
+      count += 1;
+    }
+  }
+  return count > 0 ? Math.round(sum / count) : 0;
+}
+
 function cloneLobby(lobby) {
   return {
     roomCode: lobby.roomCode,
     hostId: lobby.hostId,
     status: lobby.status,
     config: { ...lobby.config },
+    network: { ...lobby.network },
     players: lobby.players.map((p) => ({ ...p })),
   };
 }
@@ -185,6 +200,7 @@ export function createMultiplayerSession({
   driverSlot = 1,
   compound = 'soft',
   transportFactory,
+  iceServers,
 } = {}) {
   const isHost = role !== 'client';
   const normalizedRoomCode = normalizeRoomCode(roomCode) || generateRoomCode();
@@ -219,6 +235,13 @@ export function createMultiplayerSession({
       totalLaps: 5,
       difficulty: 'pro',
       fillWithAi: true,
+    },
+    network: {
+      connectionState: isHost ? 'connected' : 'connecting',
+      mode: 'p2p',
+      hasTurnRelay: false,
+      iceServerCount: 0,
+      avgPingMs: 0,
     },
     players: [],
   };
@@ -356,6 +379,11 @@ export function createMultiplayerSession({
       carId: typeof p.carId === 'string' ? p.carId : buildCarId(p.teamId, p.driverSlot),
     }));
 
+    lobby.network.connectionState = 'connected';
+    if (Number.isFinite(packet.network?.avgPingMs)) {
+      lobby.network.avgPingMs = Math.max(0, Math.round(packet.network.avgPingMs));
+    }
+
     const me = lobby.players.find((p) => p.peerId === selfId);
     if (me) {
       localCarId = me.carId;
@@ -390,6 +418,15 @@ export function createMultiplayerSession({
     if (destroyed || !t) return;
     transport = t;
     selfId = t.selfId;
+
+    const connInfo = t.getConnectionInfo?.();
+    if (connInfo && typeof connInfo === 'object') {
+      if (typeof connInfo.mode === 'string') lobby.network.mode = connInfo.mode;
+      lobby.network.hasTurnRelay = Boolean(connInfo.hasTurnRelay);
+      lobby.network.iceServerCount = Number.isFinite(connInfo.iceServerCount)
+        ? Math.max(0, Math.round(connInfo.iceServerCount))
+        : 0;
+    }
 
     const wrapAction = (name) => {
       const [send, onReceive] = t.makeAction(name);
@@ -558,12 +595,13 @@ export function createMultiplayerSession({
             (lobby.hostId && peerId === lobby.hostId);
           if (isHostPeer) {
             lobby.status = 'disconnected';
+            lobby.network.connectionState = 'host_lost';
             if (pingTimer) {
               clearInterval(pingTimer);
               pingTimer = null;
             }
             notifyLobbyChange();
-            emit('hostDisconnected', { roomCode: normalizedRoomCode, hostId: peerId });
+            emit('hostDisconnected', { roomCode: normalizedRoomCode, reason: 'host_left' });
           }
         }),
       );
@@ -594,10 +632,12 @@ export function createMultiplayerSession({
 
         if (isHost) {
           const p = lobby.players.find((pl) => pl.peerId === peerId);
-          if (p && p.pingMs !== rtt) {
+          if (p) {
             const changedEnough = Math.abs(p.pingMs - rtt) >= 5 || p.pingMs === 0;
+            const prevAvg = lobby.network.avgPingMs;
             p.pingMs = rtt;
-            if (changedEnough) {
+            lobby.network.avgPingMs = computeAvgPingMs(lobby.players);
+            if (changedEnough || lobby.network.avgPingMs !== prevAvg) {
               broadcastLobby();
               notifyLobbyChange();
             }
@@ -606,6 +646,7 @@ export function createMultiplayerSession({
           const me = lobby.players.find((pl) => pl.peerId === selfId);
           if (me) {
             me.pingMs = rtt;
+            lobby.network.avgPingMs = computeAvgPingMs(lobby.players);
             notifyLobbyChange();
           }
         }
@@ -621,7 +662,7 @@ export function createMultiplayerSession({
     const factory =
       typeof transportFactory === 'function'
         ? transportFactory
-        : (code) => createTrysteroTransport(code);
+        : (code) => createTrysteroTransport(code, { iceServers });
     const created = factory(normalizedRoomCode);
     if (created && typeof created.then === 'function') {
       readyPromise = created
@@ -930,6 +971,7 @@ export function createMultiplayerSession({
     pendingPings.clear();
     remoteInputs.clear();
     lobby.status = 'disconnected';
+    lobby.network.connectionState = 'disconnected';
     try {
       transport?.leave?.();
     } catch {

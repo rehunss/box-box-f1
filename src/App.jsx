@@ -436,6 +436,7 @@ export function App() {
   const [playerName, setPlayerName] = useState('Driver');
   const [lobbyState, setLobbyState] = useState(null);
   const [lobbyError, setLobbyError] = useState(null);
+  const [hostLostRoomCode, setHostLostRoomCode] = useState('');
   const [mpHumanSlots, setMpHumanSlots] = useState(null);
   const [mpFillWithAi, setMpFillWithAi] = useState(true);
 
@@ -684,6 +685,7 @@ export function App() {
     mpSessionRef.current?.leave?.();
     mpSessionRef.current = null;
     setLobbyState(null);
+    setHostLostRoomCode('');
     resetRaceUiRefs();
     soundEngineRef.current?.updateTelemetry({ paused: true, active: false });
     setScreen('menu');
@@ -693,6 +695,7 @@ export function App() {
     mpSessionRef.current?.leave?.();
     mpSessionRef.current = null;
     setLobbyState(null);
+    setHostLostRoomCode('');
     resetRaceUiRefs();
     soundEngineRef.current?.updateTelemetry({ paused: true, active: false });
     setScreen('landing');
@@ -704,8 +707,9 @@ export function App() {
     setLobbyError(null);
     session.onLobbyChange?.((state) => setLobbyState({ ...state }));
     session.onError?.((err) => setLobbyError(String(err?.message || err)));
-    session.onHostDisconnected?.(() => {
-      setLobbyError('Host disconnected from lobby.');
+    session.onHostDisconnected?.((info) => {
+      setHostLostRoomCode(info?.roomCode || session.roomCode || '');
+      setLobbyError('Host disconnected from lobby. Rejoin the room or host a new Grand Prix.');
       setScreen('lobby');
       setLobbyState(null);
     });
@@ -722,6 +726,7 @@ export function App() {
   }, [resetRaceUiRefs]);
 
   const handleCreateLobby = useCallback(() => {
+    setHostLostRoomCode('');
     const code = generateRoomCode();
     const session = createMultiplayerSession({
       role: 'host',
@@ -740,6 +745,7 @@ export function App() {
       setLobbyError('Please enter a valid room code (e.g. BOX-7K2M).');
       return;
     }
+    setHostLostRoomCode('');
     const session = createMultiplayerSession({
       role: 'client',
       roomCode: norm,
@@ -756,6 +762,7 @@ export function App() {
     mpSessionRef.current = null;
     setLobbyState(null);
     setLobbyError(null);
+    setHostLostRoomCode('');
   }, []);
 
   const handleTeamCycle = useCallback(() => {
@@ -1167,6 +1174,8 @@ export function App() {
           driverSlot={driverSlot}
           compound={startingCompound}
           error={lobbyError}
+          hostLostRoomCode={hostLostRoomCode}
+          onRejoinLobby={handleJoinLobby}
           onPlayerNameChange={setPlayerName}
           onTeamChange={handleTeamSelect}
           onDriverSlotChange={handleDriverSlotSelect}

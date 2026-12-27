@@ -21,6 +21,8 @@ export function MultiplayerLobby({
   driverSlot = 1,
   compound = 'soft',
   error = null,
+  hostLostRoomCode = '',
+  onRejoinLobby,
   onPlayerNameChange,
   onTeamChange,
   onDriverSlotChange,
@@ -34,7 +36,7 @@ export function MultiplayerLobby({
   onBackHome,
 }) {
   const [joinCode, setJoinCode] = useState(initialRoomCode || '');
-  const [copied, setCopied] = useState(false);
+  const [copiedLabel, setCopiedLabel] = useState('');
   const vp = useViewport();
 
   const inRoom = Boolean(lobbyState?.roomCode);
@@ -42,13 +44,49 @@ export function MultiplayerLobby({
   const localPlayer = players.find((p) => p.peerId === localPeerId) ?? null;
   const isHost = Boolean(localPlayer?.isHost || (lobbyState && lobbyState.hostId === localPeerId));
   const cfg = lobbyState?.config ?? { totalLaps: 5, difficulty: 'pro', fillWithAi: true };
+  const network = lobbyState?.network ?? {
+    connectionState: 'connected',
+    mode: 'p2p',
+    hasTurnRelay: false,
+    avgPingMs: 0,
+  };
+  const canNativeShare =
+    typeof navigator !== 'undefined' &&
+    typeof navigator.share === 'function' &&
+    (vp.isTouch || vp.isPortrait);
 
-  const handleCopyInvite = () => {
+  const netPill = (() => {
+    const base = network.connectionState === 'connecting'
+      ? { bg: '#fbbf24', label: 'CONNECTING...' }
+      : network.hasTurnRelay
+        ? { bg: '#22c55e', label: 'TURN RELAY READY' }
+        : { bg: '#38bdf8', label: 'P2P DIRECT' };
+    const rtt = Number.isFinite(network.avgPingMs) && network.avgPingMs > 0
+      ? ` · ${Math.round(network.avgPingMs)}ms`
+      : '';
+    return { bg: base.bg, text: `${base.label}${rtt}` };
+  })();
+
+  const handleCopyInvite = async () => {
     if (!lobbyState?.roomCode || typeof window === 'undefined') return;
     const url = `${window.location.origin}${window.location.pathname}?lobby=${encodeURIComponent(lobbyState.roomCode)}`;
+    if (canNativeShare) {
+      try {
+        await navigator.share({
+          title: 'BOX BOX Multiplayer',
+          text: `Join my BOX BOX F1 lobby: ${lobbyState.roomCode}`,
+          url,
+        });
+        setCopiedLabel('SHARED!');
+        window.setTimeout(() => setCopiedLabel(''), 1800);
+        return;
+      } catch {
+        // Fallback to clipboard copy on cancellation/error
+      }
+    }
     navigator.clipboard?.writeText?.(url).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    setCopiedLabel('COPIED!');
+    window.setTimeout(() => setCopiedLabel(''), 1800);
   };
 
   return (
@@ -87,16 +125,98 @@ export function MultiplayerLobby({
         </button>
 
         <div style={{ ...cardStyle, background: DARK_PANEL, padding: '8px 18px' }}>
-          <div style={{ ...unskewStyle, textAlign: 'right' }}>
+          <div style={{ ...unskewStyle, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px' }}>
             <div style={{ fontSize: '9px', fontWeight: 900, letterSpacing: '0.16em', color: '#38bdf8' }}>
               SERVERLESS P2P · HOST-AUTHORITATIVE
             </div>
-            <div style={{ fontSize: '18px', fontWeight: 900, letterSpacing: '0.06em' }}>
-              {inRoom ? `ROOM ${lobbyState.roomCode}` : 'MULTIPLAYER LOBBY'}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+              {inRoom && (
+                <span
+                  data-testid="lobby-network-pill"
+                  style={{
+                    background: netPill.bg,
+                    color: INK,
+                    border: `2px solid ${INK}`,
+                    borderRadius: '4px',
+                    padding: '2px 7px',
+                    fontSize: '9px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {netPill.text}
+                </span>
+              )}
+              <div style={{ fontSize: '18px', fontWeight: 900, letterSpacing: '0.06em' }}>
+                {inRoom ? `ROOM ${lobbyState.roomCode}` : 'MULTIPLAYER LOBBY'}
+              </div>
             </div>
           </div>
         </div>
       </div>
+
+      {!inRoom && hostLostRoomCode && (
+        <div
+          data-testid="host-lost-banner"
+          style={{
+            background: '#451a03',
+            border: `2.5px solid #fbbf24`,
+            borderRadius: '8px',
+            padding: '10px 14px',
+            marginBottom: '12px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 900, color: '#fef3c7', letterSpacing: '0.04em' }}>
+            Host disconnected from room {hostLostRoomCode}.
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => onRejoinLobby?.(hostLostRoomCode)}
+              style={{
+                minHeight: '34px',
+                padding: '5px 12px',
+                borderRadius: '6px',
+                border: `2px solid ${INK}`,
+                background: '#38bdf8',
+                color: INK,
+                fontFamily: 'inherit',
+                fontSize: '11px',
+                fontWeight: 900,
+                letterSpacing: '0.06em',
+                cursor: 'pointer',
+              }}
+            >
+              REJOIN {hostLostRoomCode}
+            </button>
+            <button
+              type="button"
+              onClick={() => onCreateLobby?.()}
+              style={{
+                minHeight: '34px',
+                padding: '5px 12px',
+                borderRadius: '6px',
+                border: `2px solid ${INK}`,
+                background: '#22c55e',
+                color: INK,
+                fontFamily: 'inherit',
+                fontSize: '11px',
+                fontWeight: 900,
+                letterSpacing: '0.06em',
+                cursor: 'pointer',
+              }}
+            >
+              HOST NEW LOBBY
+            </button>
+          </div>
+        </div>
+      )}
 
       {error && (
         <div
@@ -279,7 +399,7 @@ export function MultiplayerLobby({
                   type="button"
                   onClick={handleCopyInvite}
                   style={{
-                    background: copied ? '#22c55e' : '#38bdf8',
+                    background: copiedLabel ? '#22c55e' : '#38bdf8',
                     color: INK,
                     border: `2px solid ${INK}`,
                     borderRadius: '5px',
@@ -290,7 +410,7 @@ export function MultiplayerLobby({
                     cursor: 'pointer',
                   }}
                 >
-                  {copied ? 'COPIED!' : 'COPY INVITE LINK'}
+                  {copiedLabel || (canNativeShare ? 'SHARE INVITE' : 'COPY INVITE LINK')}
                 </button>
               </div>
               <div style={{ padding: '10px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
