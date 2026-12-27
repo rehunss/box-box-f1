@@ -252,6 +252,7 @@ export function createMultiplayerSession({
   let selfId = null;
   let localCarId = null;
   let pingTimer = null;
+  let connectTimer = null;
   const unsubs = [];
 
   // Host in-race state
@@ -379,6 +380,10 @@ export function createMultiplayerSession({
       carId: typeof p.carId === 'string' ? p.carId : buildCarId(p.teamId, p.driverSlot),
     }));
 
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
+    }
     lobby.network.connectionState = 'connected';
     if (Number.isFinite(packet.network?.avgPingMs)) {
       lobby.network.avgPingMs = Math.max(0, Math.round(packet.network.avgPingMs));
@@ -653,8 +658,40 @@ export function createMultiplayerSession({
       }),
     );
 
+    if (typeof t.onError === 'function') {
+      unsubs.push(
+        t.onError((err) => {
+          if (destroyed) return;
+          const code = err?.code || 'ROOM_ERROR';
+          let message = err?.message || 'Multiplayer connection error.';
+          if (code === 'peer-connect-failed' && !err?.turnConfigured) {
+            message = 'P2P connection blocked by firewall/NAT (common on mobile data). Try the same Wi-Fi or configure a TURN relay.';
+          } else if (code === 'relay-failed') {
+            message = 'Signaling relays unreachable. Check your internet connection or VPN.';
+          } else if (code === 'handshake-failed') {
+            message = 'WebRTC handshake failed. Please retry joining the lobby.';
+          }
+          emit('error', { code, message, cause: err });
+        }),
+      );
+    }
+
     pingTimer = setInterval(sendPingHeartbeat, PING_INTERVAL_MS);
     if (typeof pingTimer?.unref === 'function') pingTimer.unref();
+
+    if (!isHost && lobby.network.connectionState === 'connecting') {
+      connectTimer = setTimeout(() => {
+        connectTimer = null;
+        if (destroyed || lobby.network.connectionState !== 'connecting') return;
+        lobby.network.connectionState = 'timeout';
+        notifyLobbyChange();
+        emit('error', {
+          code: 'CONNECT_TIMEOUT',
+          message: `Could not reach host in room ${normalizedRoomCode} after 12s. Verify the room code, ensure the host lobby is open, or try the same Wi-Fi (cross-network NAT may need a TURN relay).`,
+        });
+      }, 12000);
+      if (typeof connectTimer?.unref === 'function') connectTimer.unref();
+    }
   }
 
   let readyPromise;
@@ -959,6 +996,10 @@ export function createMultiplayerSession({
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
+    }
+    if (connectTimer) {
+      clearTimeout(connectTimer);
+      connectTimer = null;
     }
     for (let i = 0; i < unsubs.length; i += 1) {
       try {

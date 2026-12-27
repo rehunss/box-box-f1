@@ -193,6 +193,9 @@ export function createLoopbackTransport(hub, peerId = makeFallbackPeerId()) {
     onPeerLeave(cb) {
       return addListener(leaveListeners, cb);
     },
+    onError() {
+      return () => {};
+    },
     makeAction(name) {
       assertValidActionName(name);
       if (actionsCache.has(name)) return actionsCache.get(name);
@@ -256,25 +259,40 @@ export async function createTrysteroTransport(
     (typeof trystero.default?.selfId === 'string' && trystero.default.selfId) ||
     makeFallbackPeerId();
 
+  // Trystero v0.27+ resolves the real peerId asynchronously via room.getSelf() —
+  // await it (with a short safety timeout) so selfId matches remote host/client peer maps.
   if (typeof room.getSelf === 'function') {
-    room.getSelf()
-      .then((info) => {
-        if (info && typeof info.peerId === 'string' && info.peerId) {
-          selfId = info.peerId;
-        }
-      })
-      .catch(() => {
-        // Keep fallback selfId if identity resolution fails offline.
-      });
+    try {
+      const info = await Promise.race([
+        room.getSelf(),
+        new Promise((resolve) => {
+          const t = setTimeout(() => resolve(null), 3000);
+          if (typeof t?.unref === 'function') t.unref();
+        }),
+      ]);
+      if (info && typeof info.peerId === 'string' && info.peerId) {
+        selfId = info.peerId;
+      }
+    } catch {
+      // Keep fallback selfId if identity resolution fails offline.
+    }
   }
 
   const knownPeers = new Set();
   const joinListeners = new Set();
   const leaveListeners = new Set();
+  const errorListeners = new Set();
   const actionsCache = new Map();
   let left = false;
 
   const extractPeerId = (ctx) => (typeof ctx === 'string' ? ctx : ctx?.peerId);
+
+  room.onError?.((err) => {
+    if (left) return;
+    for (const cb of Array.from(errorListeners)) {
+      cb(err);
+    }
+  });
 
   if (typeof room.getPeers === 'function') {
     try {
@@ -333,6 +351,9 @@ export async function createTrysteroTransport(
     onPeerLeave(cb) {
       return addListener(leaveListeners, cb);
     },
+    onError(cb) {
+      return addListener(errorListeners, cb);
+    },
     makeAction(name) {
       assertValidActionName(name);
       if (actionsCache.has(name)) return actionsCache.get(name);
@@ -379,6 +400,7 @@ export async function createTrysteroTransport(
       left = true;
       joinListeners.clear();
       leaveListeners.clear();
+      errorListeners.clear();
       actionsCache.clear();
       knownPeers.clear();
       try {
