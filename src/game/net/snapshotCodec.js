@@ -66,9 +66,9 @@ function sanitizeEvents(events) {
 function encodeCar(entry) {
   const s = entry?.state || {};
   const pit = entry?.pitState || {};
-  const cornerResults = normalizeCornerResults(pit.cornerResults);
+  const pitPhase = typeof pit.phase === 'string' ? pit.phase : (typeof s.pitPhase === 'string' ? s.pitPhase : 'none');
 
-  return {
+  const compact = {
     id: String(entry?.id ?? ''),
     x: q2(s.x),
     z: q2(s.z),
@@ -80,7 +80,7 @@ function encodeCar(entry) {
     lap: Math.max(0, Math.round(Number(s.lap) || 0)),
     progress: q4(s.progress),
     compound: typeof s.compound === 'string' ? s.compound : 'soft',
-    pitPhase: typeof pit.phase === 'string' ? pit.phase : (typeof s.pitPhase === 'string' ? s.pitPhase : 'none'),
+    pitPhase,
     jackLift: q2(pit.jackLift ?? s.pitJackLift ?? 0),
     activeAero: q2(s.activeAero),
     ers: q3(s.ers ?? 1),
@@ -97,12 +97,17 @@ function encodeCar(entry) {
     pitRequested: Boolean(pit.pitRequested),
     nextCompound: typeof pit.nextCompound === 'string' ? pit.nextCompound : 'medium',
     limiterOn: Boolean(pit.limiterOn),
-    activeCornerIndex: Math.max(0, Math.min(3, Math.round(Number(pit.activeCornerIndex) || 0))),
-    cornerResults,
-    cursor: q3(pit.cursor ?? 0.1),
-    releaseLight: typeof pit.releaseLight === 'string' ? pit.releaseLight : 'red',
-    stopTimer: q2(pit.stopTimer ?? 0),
   };
+
+  if (pitPhase !== 'none') {
+    compact.activeCornerIndex = Math.max(0, Math.min(3, Math.round(Number(pit.activeCornerIndex) || 0)));
+    compact.cornerResults = normalizeCornerResults(pit.cornerResults);
+    compact.cursor = q3(pit.cursor ?? 0.1);
+    compact.releaseLight = typeof pit.releaseLight === 'string' ? pit.releaseLight : 'red';
+    compact.stopTimer = q2(pit.stopTimer ?? 0);
+  }
+
+  return compact;
 }
 
 function decodeCar(raw) {

@@ -1,11 +1,13 @@
 // Minimal Cloudflare Worker + Hibernatable Durable Object WebSocket relay for BOX BOX multiplayer.
-// Uses new_sqlite_classes so it runs on Cloudflare Workers Free tier.
+// Uses new_sqlite_classes (free tier), APAC locationHint, edge auto-ping, and stable peerId resume.
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET, OPTIONS',
   'access-control-allow-headers': 'content-type',
 };
+
+const VALID_PEER_ID_RE = /^[A-Za-z0-9_-]{3,24}$/;
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -42,6 +44,10 @@ export class RoomRelayDO {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    // Edge-level keep-alive ping/pong without waking the Durable Object from hibernation.
+    if (typeof this.ctx.setWebSocketAutoResponse === 'function' && typeof WebSocketRequestResponsePair === 'function') {
+      this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    }
   }
 
   async fetch(request) {
@@ -50,26 +56,52 @@ export class RoomRelayDO {
       return jsonResponse({ error: 'Expected WebSocket upgrade' }, 426);
     }
 
+    const reqUrl = new URL(request.url);
+    const requestedPeerId = reqUrl.searchParams.get('peerId') || '';
+    const peerId = VALID_PEER_ID_RE.test(requestedPeerId)
+      ? requestedPeerId
+      : crypto.randomUUID().slice(0, 8);
+
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
     const existingSockets = this.ctx.getWebSockets();
-    const existingPeers = [];
+    const existingPeersSet = new Set();
+    const activeOtherSockets = [];
+    let replacedZombie = false;
+
     for (const sock of existingSockets) {
       const id = getPeerIdFromSocket(sock);
-      if (id) existingPeers.push(id);
+      if (!id) continue;
+      if (id === peerId) {
+        // Reconnecting client reclaiming its seat: close stale socket silently without peer_leave.
+        replacedZombie = true;
+        try {
+          sock.serializeAttachment({ peerId: null, replaced: true });
+        } catch {}
+        try {
+          sock.close(4000, 'replaced');
+        } catch {}
+        continue;
+      }
+      existingPeersSet.add(id);
+      activeOtherSockets.push(sock);
     }
 
-    const peerId = crypto.randomUUID().slice(0, 8);
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ peerId });
 
-    // Send welcome packet with peerId and currently connected peers to the newcomer.
-    safeSend(server, JSON.stringify({ type: 'welcome', peerId, peers: existingPeers }));
+    // Send welcome packet with stable peerId and currently connected peers.
+    safeSend(server, JSON.stringify({
+      type: 'welcome',
+      peerId,
+      peers: Array.from(existingPeersSet),
+      resumed: replacedZombie,
+    }));
 
-    // Notify existing peers about the newcomer.
+    // Notify existing peers about this peer (even on resume so they can re-sync state).
     const joinMsg = JSON.stringify({ type: 'peer_join', peerId });
-    for (const sock of existingSockets) {
+    for (const sock of activeOtherSockets) {
       safeSend(sock, joinMsg);
     }
 
@@ -78,6 +110,11 @@ export class RoomRelayDO {
 
   async webSocketMessage(ws, message) {
     if (typeof message !== 'string') return;
+    if (message === 'ping') {
+      safeSend(ws, 'pong');
+      return;
+    }
+
     let parsed;
     try {
       parsed = JSON.parse(message);
@@ -143,8 +180,17 @@ export class RoomRelayDO {
   _handleDisconnect(ws) {
     const peerId = getPeerIdFromSocket(ws);
     if (!peerId) return;
+
+    // If another socket already reclaimed this peerId, do not emit a false peer_leave!
+    const sockets = this.ctx.getWebSockets();
+    for (const sock of sockets) {
+      if (sock !== ws && getPeerIdFromSocket(sock) === peerId) {
+        return;
+      }
+    }
+
     const leaveMsg = JSON.stringify({ type: 'peer_leave', peerId });
-    for (const sock of this.ctx.getWebSockets()) {
+    for (const sock of sockets) {
       if (sock === ws) continue;
       safeSend(sock, leaveMsg);
     }
@@ -161,14 +207,14 @@ export default {
     const pathname = url.pathname;
 
     if (pathname === '/health' || pathname === '/') {
-      return jsonResponse({ ok: true });
+      return jsonResponse({ ok: true, region: 'apac' });
     }
 
     const match = pathname.match(/^\/room\/([A-Za-z0-9_-]{1,32})\/?$/);
     if (match) {
       const roomCode = match[1].toUpperCase();
       const id = env.ROOMS.idFromName(roomCode);
-      const stub = env.ROOMS.get(id);
+      const stub = env.ROOMS.get(id, { locationHint: 'apac' });
       return stub.fetch(request);
     }
 

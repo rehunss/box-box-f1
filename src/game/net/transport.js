@@ -429,11 +429,17 @@ export async function createTrysteroTransport(
 }
 
 /**
- * Connects to a Cloudflare Worker + Durable Object WebSocket room relay.
+ * Connects to a Cloudflare Worker + Durable Object WebSocket room relay with
+ * edge keep-alive pings and automatic self-healing reconnects (preserving peerId).
  */
 export async function createWebSocketRelayTransport(
   roomCode,
-  { relayUrl, WebSocketImpl } = {},
+  {
+    relayUrl,
+    WebSocketImpl,
+    keepAliveMs = 10000,
+    reconnectDelaysMs = [500, 1000, 2000, 3000, 4000, 5000],
+  } = {},
 ) {
   const resolvedRelayUrl = sanitizeRelayUrl(relayUrl ?? SITE_CONFIG.multiplayer.relayUrl);
   if (!resolvedRelayUrl) {
@@ -446,18 +452,22 @@ export async function createWebSocketRelayTransport(
   }
 
   const normalizedRoom = String(roomCode || '').trim().toUpperCase();
-  const wsUrl = `${resolvedRelayUrl}/room/${encodeURIComponent(normalizedRoom)}`;
+  const baseWsUrl = `${resolvedRelayUrl}/room/${encodeURIComponent(normalizedRoom)}`;
 
   const joinListeners = new Set();
   const leaveListeners = new Set();
   const errorListeners = new Set();
+  const reconnectingListeners = new Set();
+  const reconnectListeners = new Set();
   const actionListeners = new Map();
   const actionsCache = new Map();
   const knownPeers = new Set();
   let selfId = '';
   let left = false;
-
-  const socket = new WS(wsUrl);
+  let socket = null;
+  let keepAliveTimer = null;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
 
   const emitError = (err) => {
     if (left) return;
@@ -466,124 +476,190 @@ export async function createWebSocketRelayTransport(
     }
   };
 
-  await new Promise((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
+  const stopKeepAlive = () => {
+    if (keepAliveTimer) {
+      clearInterval(keepAliveTimer);
+      keepAliveTimer = null;
+    }
+  };
+
+  const startKeepAlive = () => {
+    stopKeepAlive();
+    if (!keepAliveMs || keepAliveMs <= 0) return;
+    keepAliveTimer = setInterval(() => {
+      if (left || !socket) return;
+      if (socket.readyState !== undefined && socket.readyState !== 1) return;
       try {
-        socket.close?.();
+        socket.send('ping');
       } catch {
-        // Ignore close errors during timeout cleanup.
+        // Ignore transient send errors; close handler will trigger reconnect.
       }
-      reject(new Error(`Timed out connecting to relay ${resolvedRelayUrl}`));
-    }, 10000);
-    if (typeof timer?.unref === 'function') timer.unref();
+    }, keepAliveMs);
+    if (typeof keepAliveTimer?.unref === 'function') keepAliveTimer.unref();
+  };
 
-    const finishResolve = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve();
-    };
+  const openSocket = (isReconnect = false) =>
+    new Promise((resolve, reject) => {
+      const wsUrl = selfId
+        ? `${baseWsUrl}?peerId=${encodeURIComponent(selfId)}`
+        : baseWsUrl;
+      const ws = new WS(wsUrl);
+      socket = ws;
 
-    const finishReject = (err) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(err);
-    };
-
-    const handleMessage = (event) => {
-      if (left) return;
-      const raw = event?.data ?? event;
-      if (typeof raw !== 'string') return;
-      let msg;
-      try {
-        msg = JSON.parse(raw);
-      } catch {
-        return;
-      }
-      if (!msg || typeof msg !== 'object') return;
-
-      if (msg.type === 'welcome') {
-        if (typeof msg.peerId === 'string' && msg.peerId) {
-          selfId = msg.peerId;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          ws.close?.();
+        } catch {
+          // Ignore close errors during timeout cleanup.
         }
-        if (Array.isArray(msg.peers)) {
-          for (let i = 0; i < msg.peers.length; i += 1) {
-            const id = msg.peers[i];
-            if (typeof id === 'string' && id && id !== selfId) {
-              knownPeers.add(id);
+        reject(new Error(`Timed out connecting to relay ${resolvedRelayUrl}`));
+      }, 10000);
+      if (typeof timer?.unref === 'function') timer.unref();
+
+      const finishResolve = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reconnectAttempt = 0;
+        startKeepAlive();
+        resolve();
+      };
+
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      };
+
+      const scheduleReconnect = () => {
+        if (left || ws !== socket) return;
+        stopKeepAlive();
+        const delays = Array.isArray(reconnectDelaysMs) ? reconnectDelaysMs : [];
+        if (reconnectAttempt >= delays.length) {
+          emitError({
+            code: 'relay-closed',
+            message: 'Connection to multiplayer relay lost. Please rejoin the room.',
+          });
+          return;
+        }
+        const delayMs = Math.max(50, Number(delays[reconnectAttempt]) || 1000);
+        reconnectAttempt += 1;
+        for (const cb of Array.from(reconnectingListeners)) {
+          cb({ attempt: reconnectAttempt, maxAttempts: delays.length });
+        }
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (left) return;
+          openSocket(true)
+            .then(() => {
+              if (left) return;
+              for (const cb of Array.from(reconnectListeners)) {
+                cb({ selfId, peers: Array.from(knownPeers) });
+              }
+            })
+            .catch(() => {
+              if (!left) scheduleReconnect();
+            });
+        }, delayMs);
+        if (typeof reconnectTimer?.unref === 'function') reconnectTimer.unref();
+      };
+
+      const handleMessage = (event) => {
+        if (left || ws !== socket) return;
+        const raw = event?.data ?? event;
+        if (typeof raw !== 'string') return;
+        if (raw === 'pong') return;
+        let msg;
+        try {
+          msg = JSON.parse(raw);
+        } catch {
+          return;
+        }
+        if (!msg || typeof msg !== 'object') return;
+
+        if (msg.type === 'welcome') {
+          if (typeof msg.peerId === 'string' && msg.peerId) {
+            selfId = msg.peerId;
+          }
+          if (isReconnect) {
+            knownPeers.clear();
+          }
+          if (Array.isArray(msg.peers)) {
+            for (let i = 0; i < msg.peers.length; i += 1) {
+              const id = msg.peers[i];
+              if (typeof id === 'string' && id && id !== selfId) {
+                knownPeers.add(id);
+              }
             }
           }
+          finishResolve();
+          return;
         }
-        finishResolve();
-        return;
-      }
 
-      if (msg.type === 'peer_join') {
-        const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
-        if (!peerId || peerId === selfId || knownPeers.has(peerId)) return;
-        knownPeers.add(peerId);
-        for (const cb of Array.from(joinListeners)) {
-          cb(peerId);
+        if (msg.type === 'peer_join') {
+          const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
+          if (!peerId || peerId === selfId) return;
+          const isNew = !knownPeers.has(peerId);
+          knownPeers.add(peerId);
+          if (isNew) {
+            for (const cb of Array.from(joinListeners)) {
+              cb(peerId);
+            }
+          }
+          return;
         }
-        return;
-      }
 
-      if (msg.type === 'peer_leave') {
-        const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
-        if (!peerId || !knownPeers.delete(peerId)) return;
-        for (const cb of Array.from(leaveListeners)) {
-          cb(peerId);
+        if (msg.type === 'peer_leave') {
+          const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
+          if (!peerId || !knownPeers.delete(peerId)) return;
+          for (const cb of Array.from(leaveListeners)) {
+            cb(peerId);
+          }
+          return;
         }
-        return;
-      }
 
-      if (msg.type === 'action' && typeof msg.name === 'string') {
-        const listeners = actionListeners.get(msg.name);
-        if (!listeners) return;
-        for (const cb of Array.from(listeners)) {
-          cb(msg.data, msg.from);
+        if (msg.type === 'action' && typeof msg.name === 'string') {
+          const listeners = actionListeners.get(msg.name);
+          if (!listeners) return;
+          for (const cb of Array.from(listeners)) {
+            cb(msg.data, msg.from);
+          }
         }
-      }
-    };
-
-    const handleError = (err) => {
-      const errorObj = {
-        code: 'relay-failed',
-        message: err?.message || 'WebSocket relay connection error.',
-        cause: err,
       };
-      if (!settled) {
-        finishReject(new Error(errorObj.message));
+
+      const handleError = (err) => {
+        if (left || ws !== socket) return;
+        if (!settled) {
+          finishReject(new Error(err?.message || 'WebSocket relay connection error.'));
+        }
+      };
+
+      const handleClose = () => {
+        if (left || ws !== socket) return;
+        if (!settled) {
+          finishReject(new Error('WebSocket relay closed before welcome handshake.'));
+        } else {
+          scheduleReconnect();
+        }
+      };
+
+      if (typeof ws.addEventListener === 'function') {
+        ws.addEventListener('message', handleMessage);
+        ws.addEventListener('error', handleError);
+        ws.addEventListener('close', handleClose);
       } else {
-        emitError(errorObj);
+        ws.onmessage = handleMessage;
+        ws.onerror = handleError;
+        ws.onclose = handleClose;
       }
-    };
+    });
 
-    const handleClose = () => {
-      if (!settled) {
-        finishReject(new Error('WebSocket relay closed before welcome handshake.'));
-      } else if (!left) {
-        emitError({
-          code: 'relay-closed',
-          message: 'WebSocket relay connection closed.',
-        });
-      }
-    };
-
-    if (typeof socket.addEventListener === 'function') {
-      socket.addEventListener('message', handleMessage);
-      socket.addEventListener('error', handleError);
-      socket.addEventListener('close', handleClose);
-    } else {
-      socket.onmessage = handleMessage;
-      socket.onerror = handleError;
-      socket.onclose = handleClose;
-    }
-  });
+  await openSocket(false);
 
   if (!selfId) selfId = makeFallbackPeerId();
 
@@ -618,6 +694,12 @@ export async function createWebSocketRelayTransport(
     onError(cb) {
       return addListener(errorListeners, cb);
     },
+    onReconnecting(cb) {
+      return addListener(reconnectingListeners, cb);
+    },
+    onReconnect(cb) {
+      return addListener(reconnectListeners, cb);
+    },
     makeAction(name) {
       assertValidActionName(name);
       if (actionsCache.has(name)) return actionsCache.get(name);
@@ -628,7 +710,7 @@ export async function createWebSocketRelayTransport(
       const listeners = actionListeners.get(name);
 
       const send = (data, targetPeerId) => {
-        if (left) return Promise.resolve();
+        if (left || !socket) return Promise.resolve();
         if (socket.readyState !== undefined && socket.readyState !== 1) {
           return Promise.resolve();
         }
@@ -653,17 +735,25 @@ export async function createWebSocketRelayTransport(
     leave() {
       if (left) return;
       left = true;
+      stopKeepAlive();
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
       joinListeners.clear();
       leaveListeners.clear();
       errorListeners.clear();
+      reconnectingListeners.clear();
+      reconnectListeners.clear();
       actionListeners.clear();
       actionsCache.clear();
       knownPeers.clear();
       try {
-        socket.close?.(1000, 'leave');
+        socket?.close?.(1000, 'leave');
       } catch {
         // Ignore close errors on already-closed sockets.
       }
+      socket = null;
     },
   };
 }

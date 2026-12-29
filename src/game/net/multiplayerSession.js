@@ -12,12 +12,13 @@ export const MAX_MULTIPLAYER_HUMANS = 8;
 
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_COMPOUNDS = new Set(['soft', 'medium', 'hard']);
-const VALID_DIFFICULTIES = new Set(['rookie', 'pro', 'legend']);
+const VALID_DIFFICULTIES = new Set(['rookie', 'pro', 'chaos']);
 
 const INPUT_INTERVAL_MS = 1000 / 30;
-const SNAPSHOT_INTERVAL_MS = 1000 / 20;
+const SNAPSHOT_INTERVAL_MS = 1000 / 15;
 const PING_INTERVAL_MS = 2500;
-const DEFAULT_SNAP_INTERVAL_MS = 50;
+const DEFAULT_SNAP_INTERVAL_MS = 66;
+const DEFAULT_HOST_GRACE_MS = 10000;
 
 const ACTION_NAMES = Object.freeze({
   lobby: 'lobby',
@@ -203,6 +204,7 @@ export function createMultiplayerSession({
   transportFactory,
   iceServers,
   relayUrl,
+  hostGraceMs = DEFAULT_HOST_GRACE_MS,
 } = {}) {
   const isHost = role !== 'client';
   const normalizedRoomCode = normalizeRoomCode(roomCode) || generateRoomCode();
@@ -255,6 +257,7 @@ export function createMultiplayerSession({
   let localCarId = null;
   let pingTimer = null;
   let connectTimer = null;
+  let hostGraceTimer = null;
   const unsubs = [];
 
   // Host in-race state
@@ -386,6 +389,14 @@ export function createMultiplayerSession({
     if (connectTimer) {
       clearTimeout(connectTimer);
       connectTimer = null;
+    }
+    if (hostGraceTimer) {
+      clearTimeout(hostGraceTimer);
+      hostGraceTimer = null;
+    }
+    if (hostGraceTimer) {
+      clearTimeout(hostGraceTimer);
+      hostGraceTimer = null;
     }
     lobby.network.connectionState = 'connected';
     if (Number.isFinite(packet.network?.avgPingMs)) {
@@ -611,14 +622,29 @@ export function createMultiplayerSession({
             (remoteHostPeerId && peerId === remoteHostPeerId) ||
             (lobby.hostId && peerId === lobby.hostId);
           if (isHostPeer) {
-            lobby.status = 'disconnected';
-            lobby.network.connectionState = 'host_lost';
-            if (pingTimer) {
-              clearInterval(pingTimer);
-              pingTimer = null;
+            const finalizeHostLost = () => {
+              hostGraceTimer = null;
+              if (destroyed) return;
+              lobby.status = 'disconnected';
+              lobby.network.connectionState = 'host_lost';
+              if (pingTimer) {
+                clearInterval(pingTimer);
+                pingTimer = null;
+              }
+              notifyLobbyChange();
+              emit('hostDisconnected', { roomCode: normalizedRoomCode, reason: 'host_left' });
+            };
+
+            if (hostGraceMs > 0 && lobby.network.mode === 'ws_relay') {
+              if (!hostGraceTimer) {
+                lobby.network.connectionState = 'reconnecting';
+                notifyLobbyChange();
+                hostGraceTimer = setTimeout(finalizeHostLost, hostGraceMs);
+                if (typeof hostGraceTimer?.unref === 'function') hostGraceTimer.unref();
+              }
+            } else {
+              finalizeHostLost();
             }
-            notifyLobbyChange();
-            emit('hostDisconnected', { roomCode: normalizedRoomCode, reason: 'host_left' });
           }
         }),
       );
@@ -669,6 +695,36 @@ export function createMultiplayerSession({
         }
       }),
     );
+
+    if (typeof t.onReconnecting === 'function') {
+      unsubs.push(
+        t.onReconnecting(() => {
+          if (destroyed) return;
+          lobby.network.connectionState = 'reconnecting';
+          notifyLobbyChange();
+        }),
+      );
+    }
+
+    if (typeof t.onReconnect === 'function') {
+      unsubs.push(
+        t.onReconnect(() => {
+          if (destroyed) return;
+          if (hostGraceTimer) {
+            clearTimeout(hostGraceTimer);
+            hostGraceTimer = null;
+          }
+          lobby.network.connectionState = 'connected';
+          if (isHost) {
+            broadcastLobby();
+          } else {
+            const targetHost = remoteHostPeerId || lobby.hostId;
+            actions.join.send({ ...localProfile }, targetHost || undefined);
+          }
+          notifyLobbyChange();
+        }),
+      );
+    }
 
     if (typeof t.onError === 'function') {
       unsubs.push(
@@ -1020,6 +1076,10 @@ export function createMultiplayerSession({
     if (connectTimer) {
       clearTimeout(connectTimer);
       connectTimer = null;
+    }
+    if (hostGraceTimer) {
+      clearTimeout(hostGraceTimer);
+      hostGraceTimer = null;
     }
     for (let i = 0; i < unsubs.length; i += 1) {
       try {

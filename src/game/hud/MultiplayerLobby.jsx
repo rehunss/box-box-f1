@@ -59,7 +59,9 @@ export function MultiplayerLobby({
   const netPill = (() => {
     const base = network.connectionState === 'connecting'
       ? { bg: '#fbbf24', label: 'CONNECTING...' }
-      : network.connectionState === 'timeout'
+      : network.connectionState === 'reconnecting'
+        ? { bg: '#f59e0b', label: 'RECONNECTING...' }
+        : network.connectionState === 'timeout'
         ? { bg: '#ef4444', label: 'TIMED OUT' }
         : network.connectionState === 'host_lost'
           ? { bg: '#ef4444', label: 'HOST LOST' }
