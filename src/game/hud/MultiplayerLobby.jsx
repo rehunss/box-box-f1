@@ -63,9 +63,11 @@ export function MultiplayerLobby({
         ? { bg: '#ef4444', label: 'TIMED OUT' }
         : network.connectionState === 'host_lost'
           ? { bg: '#ef4444', label: 'HOST LOST' }
-          : network.hasTurnRelay
-            ? { bg: '#22c55e', label: 'TURN RELAY READY' }
-            : { bg: '#38bdf8', label: 'P2P DIRECT' };
+          : network.mode === 'ws_relay'
+            ? { bg: '#22c55e', label: 'EDGE RELAY' }
+            : network.hasTurnRelay
+              ? { bg: '#22c55e', label: 'TURN RELAY READY' }
+              : { bg: '#38bdf8', label: 'P2P DIRECT' };
     const rtt = Number.isFinite(network.avgPingMs) && network.avgPingMs > 0
       ? ` · ${Math.round(network.avgPingMs)}ms`
       : '';

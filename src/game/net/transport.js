@@ -1,4 +1,4 @@
-import { SITE_CONFIG } from '../config/siteConfig.js';
+import { SITE_CONFIG, sanitizeRelayUrl } from '../config/siteConfig.js';
 
 const ACTION_NAME_RE = /^[\x21-\x7e]{1,12}$/;
 const ICE_URL_RE = /^(turns?|stuns?):/i;
@@ -426,4 +426,255 @@ export async function createTrysteroTransport(
       }
     },
   };
+}
+
+/**
+ * Connects to a Cloudflare Worker + Durable Object WebSocket room relay.
+ */
+export async function createWebSocketRelayTransport(
+  roomCode,
+  { relayUrl, WebSocketImpl } = {},
+) {
+  const resolvedRelayUrl = sanitizeRelayUrl(relayUrl ?? SITE_CONFIG.multiplayer.relayUrl);
+  if (!resolvedRelayUrl) {
+    throw new Error('createWebSocketRelayTransport requires a valid wss://, ws://, or https:// relayUrl.');
+  }
+
+  const WS = WebSocketImpl || globalThis.WebSocket;
+  if (typeof WS !== 'function') {
+    throw new Error('WebSocket implementation is unavailable in this environment.');
+  }
+
+  const normalizedRoom = String(roomCode || '').trim().toUpperCase();
+  const wsUrl = `${resolvedRelayUrl}/room/${encodeURIComponent(normalizedRoom)}`;
+
+  const joinListeners = new Set();
+  const leaveListeners = new Set();
+  const errorListeners = new Set();
+  const actionListeners = new Map();
+  const actionsCache = new Map();
+  const knownPeers = new Set();
+  let selfId = '';
+  let left = false;
+
+  const socket = new WS(wsUrl);
+
+  const emitError = (err) => {
+    if (left) return;
+    for (const cb of Array.from(errorListeners)) {
+      cb(err);
+    }
+  };
+
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.close?.();
+      } catch {
+        // Ignore close errors during timeout cleanup.
+      }
+      reject(new Error(`Timed out connecting to relay ${resolvedRelayUrl}`));
+    }, 10000);
+    if (typeof timer?.unref === 'function') timer.unref();
+
+    const finishResolve = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(err);
+    };
+
+    const handleMessage = (event) => {
+      if (left) return;
+      const raw = event?.data ?? event;
+      if (typeof raw !== 'string') return;
+      let msg;
+      try {
+        msg = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.type === 'welcome') {
+        if (typeof msg.peerId === 'string' && msg.peerId) {
+          selfId = msg.peerId;
+        }
+        if (Array.isArray(msg.peers)) {
+          for (let i = 0; i < msg.peers.length; i += 1) {
+            const id = msg.peers[i];
+            if (typeof id === 'string' && id && id !== selfId) {
+              knownPeers.add(id);
+            }
+          }
+        }
+        finishResolve();
+        return;
+      }
+
+      if (msg.type === 'peer_join') {
+        const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
+        if (!peerId || peerId === selfId || knownPeers.has(peerId)) return;
+        knownPeers.add(peerId);
+        for (const cb of Array.from(joinListeners)) {
+          cb(peerId);
+        }
+        return;
+      }
+
+      if (msg.type === 'peer_leave') {
+        const peerId = typeof msg.peerId === 'string' ? msg.peerId : '';
+        if (!peerId || !knownPeers.delete(peerId)) return;
+        for (const cb of Array.from(leaveListeners)) {
+          cb(peerId);
+        }
+        return;
+      }
+
+      if (msg.type === 'action' && typeof msg.name === 'string') {
+        const listeners = actionListeners.get(msg.name);
+        if (!listeners) return;
+        for (const cb of Array.from(listeners)) {
+          cb(msg.data, msg.from);
+        }
+      }
+    };
+
+    const handleError = (err) => {
+      const errorObj = {
+        code: 'relay-failed',
+        message: err?.message || 'WebSocket relay connection error.',
+        cause: err,
+      };
+      if (!settled) {
+        finishReject(new Error(errorObj.message));
+      } else {
+        emitError(errorObj);
+      }
+    };
+
+    const handleClose = () => {
+      if (!settled) {
+        finishReject(new Error('WebSocket relay closed before welcome handshake.'));
+      } else if (!left) {
+        emitError({
+          code: 'relay-closed',
+          message: 'WebSocket relay connection closed.',
+        });
+      }
+    };
+
+    if (typeof socket.addEventListener === 'function') {
+      socket.addEventListener('message', handleMessage);
+      socket.addEventListener('error', handleError);
+      socket.addEventListener('close', handleClose);
+    } else {
+      socket.onmessage = handleMessage;
+      socket.onerror = handleError;
+      socket.onclose = handleClose;
+    }
+  });
+
+  if (!selfId) selfId = makeFallbackPeerId();
+
+  return {
+    get selfId() {
+      return selfId;
+    },
+    getPeers() {
+      if (left) return [];
+      return Array.from(knownPeers);
+    },
+    getConnectionInfo() {
+      return {
+        mode: 'ws_relay',
+        hasTurnRelay: true,
+        iceServerCount: 0,
+        peerCount: knownPeers.size,
+      };
+    },
+    onPeerJoin(cb) {
+      const unsub = addListener(joinListeners, cb);
+      if (!left && typeof cb === 'function') {
+        for (const existingId of Array.from(knownPeers)) {
+          cb(existingId);
+        }
+      }
+      return unsub;
+    },
+    onPeerLeave(cb) {
+      return addListener(leaveListeners, cb);
+    },
+    onError(cb) {
+      return addListener(errorListeners, cb);
+    },
+    makeAction(name) {
+      assertValidActionName(name);
+      if (actionsCache.has(name)) return actionsCache.get(name);
+
+      if (!actionListeners.has(name)) {
+        actionListeners.set(name, new Set());
+      }
+      const listeners = actionListeners.get(name);
+
+      const send = (data, targetPeerId) => {
+        if (left) return Promise.resolve();
+        if (socket.readyState !== undefined && socket.readyState !== 1) {
+          return Promise.resolve();
+        }
+        try {
+          const envelope = { type: 'action', name, data };
+          if (targetPeerId !== undefined && targetPeerId !== null) {
+            envelope.target = targetPeerId;
+          }
+          socket.send(JSON.stringify(envelope));
+        } catch {
+          // Ignore send failures on closing sockets.
+        }
+        return Promise.resolve();
+      };
+
+      const onReceive = (cb) => addListener(listeners, cb);
+
+      const pair = [send, onReceive];
+      actionsCache.set(name, pair);
+      return pair;
+    },
+    leave() {
+      if (left) return;
+      left = true;
+      joinListeners.clear();
+      leaveListeners.clear();
+      errorListeners.clear();
+      actionListeners.clear();
+      actionsCache.clear();
+      knownPeers.clear();
+      try {
+        socket.close?.(1000, 'leave');
+      } catch {
+        // Ignore close errors on already-closed sockets.
+      }
+    },
+  };
+}
+
+/**
+ * Selects the WebSocket edge relay transport when configured, falling back to Trystero P2P WebRTC.
+ */
+export async function createAutoTransport(roomCode, options = {}) {
+  const configuredRelay = sanitizeRelayUrl(options?.relayUrl ?? SITE_CONFIG.multiplayer.relayUrl);
+  if (configuredRelay) {
+    return createWebSocketRelayTransport(roomCode, { ...options, relayUrl: configuredRelay });
+  }
+  return createTrysteroTransport(roomCode, options);
 }

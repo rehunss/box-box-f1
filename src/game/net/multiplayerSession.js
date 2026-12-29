@@ -1,10 +1,11 @@
 import { ROSTER_2026, getRosterEntry } from '../sim/roster.js';
 import { getRaceClassification } from '../sim/raceControl.js';
-import { createTrysteroTransport } from './transport.js';
+import { createAutoTransport } from './transport.js';
 import {
   encodeRaceSnapshot,
   decodeRaceSnapshot,
   interpolateSnapshots,
+  extrapolateSnapshot,
 } from './snapshotCodec.js';
 
 export const MAX_MULTIPLAYER_HUMANS = 8;
@@ -201,6 +202,7 @@ export function createMultiplayerSession({
   compound = 'soft',
   transportFactory,
   iceServers,
+  relayUrl,
 } = {}) {
   const isHost = role !== 'client';
   const normalizedRoomCode = normalizeRoomCode(roomCode) || generateRoomCode();
@@ -276,6 +278,7 @@ export function createMultiplayerSession({
   let nextSnap = null;
   let nextSnapArrivalMs = 0;
   let smoothedSnapIntervalMs = DEFAULT_SNAP_INTERVAL_MS;
+  let jitterMs = 0;
   let remoteHostPeerId = null;
 
   function notifyLobbyChange() {
@@ -553,6 +556,7 @@ export function createMultiplayerSession({
           prevSnap = null;
           nextSnap = null;
           nextSnapArrivalMs = 0;
+          jitterMs = 0;
 
           if (Array.isArray(data.humanSlots)) {
             const mine = data.humanSlots.find((s) => s.peerId === selfId);
@@ -575,6 +579,8 @@ export function createMultiplayerSession({
           if (nextSnap && nextSnapArrivalMs > 0) {
             const dt = arrival - nextSnapArrivalMs;
             if (dt >= 15 && dt <= 250) {
+              const jitterSample = Math.abs(dt - smoothedSnapIntervalMs);
+              jitterMs = jitterMs * 0.8 + jitterSample * 0.2;
               smoothedSnapIntervalMs = smoothedSnapIntervalMs * 0.7 + dt * 0.3;
             }
           }
@@ -705,7 +711,7 @@ export function createMultiplayerSession({
     const factory =
       typeof transportFactory === 'function'
         ? transportFactory
-        : (code) => createTrysteroTransport(code, { iceServers });
+        : (code) => createAutoTransport(code, { iceServers, relayUrl });
     const created = factory(normalizedRoomCode);
     if (created && typeof created.then === 'function') {
       readyPromise = created
@@ -908,12 +914,20 @@ export function createMultiplayerSession({
 
   function getInterpolatedSnapshot(nowMs = nowClock()) {
     if (!nextSnap) return null;
-    if (!prevSnap) return interpolateSnapshots(null, nextSnap, 1);
+    if (!prevSnap) {
+      const elapsedSec = nextSnapArrivalMs > 0 ? Math.max(0, (nowMs - nextSnapArrivalMs) / 1000) : 0;
+      return elapsedSec > 0 ? extrapolateSnapshot(nextSnap, elapsedSec) : interpolateSnapshots(null, nextSnap, 1);
+    }
 
-    const interval = Math.max(16, Math.min(250, smoothedSnapIntervalMs));
+    const renderDelayMs = clamp(smoothedSnapIntervalMs * 1.15 + jitterMs * 0.5, 45, 160);
     const elapsed = Math.max(0, nowMs - nextSnapArrivalMs);
-    const alpha = Math.max(0, Math.min(1, elapsed / interval));
-    return interpolateSnapshots(prevSnap, nextSnap, alpha);
+    if (elapsed <= renderDelayMs) {
+      const alpha = clamp(elapsed / renderDelayMs, 0, 1);
+      return interpolateSnapshots(prevSnap, nextSnap, alpha);
+    }
+
+    const overSec = Math.min(0.22, (elapsed - renderDelayMs) / 1000);
+    return extrapolateSnapshot(nextSnap, overSec);
   }
 
   function applySnapshotToRaceState(raceState, nowMs = nowClock()) {

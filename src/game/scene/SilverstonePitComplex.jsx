@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import {
   BufferAttribute,
@@ -10,6 +10,7 @@ import {
 import { PIT_LANE_CONSTANTS, SILVERSTONE_PIT_LANE } from '../tracks/silverstonePitLane.js';
 import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
 import { PitCrewRig } from './PitCrewRig.jsx';
+import { disposeObject3D } from './disposeUtils.js';
 
 const fasciaTextureCache = new Map();
 const signTextureCache = new Map();
@@ -578,9 +579,17 @@ export const SilverstonePitComplex = React.memo(function SilverstonePitComplex({
   playerPitStateRef,
   teamPitStatesRef,
 }) {
+  const rootRef = useRef(null);
   const geo = useMemo(buildPitLaneGeometries, []);
   const speed80Tex = useMemo(() => getSpeedSignTexture('80', '#dc2626'), []);
   const chevronRefs = useRef([]);
+
+  useEffect(() => () => {
+    const skipSet = new Set();
+    fasciaTextureCache.forEach((tex) => skipSet.add(tex));
+    signTextureCache.forEach((tex) => skipSet.add(tex));
+    disposeObject3D(rootRef.current, skipSet);
+  }, []);
 
   useFrame(({ clock }) => {
     const t = clock.elapsedTime;
@@ -597,7 +606,7 @@ export const SilverstonePitComplex = React.memo(function SilverstonePitComplex({
   });
 
   return (
-    <group name="silverstone-pit-complex-v2">
+    <group ref={rootRef} name="silverstone-pit-complex-v2">
       {/* Swept Fast Lane & Entry/Exit Chutes */}
       <mesh name="pit-fast-lane" geometry={geo.fastLane} receiveShadow>
         <meshStandardMaterial

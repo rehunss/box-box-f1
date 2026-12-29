@@ -5,6 +5,16 @@ function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
 
+function hapticTap() {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(12);
+    }
+  } catch {
+    // ignore unsupported vibration errors
+  }
+}
+
 export function TouchControlsOverlay({
   steerStyle = 'buttons',
   isPortrait = false,
@@ -12,6 +22,8 @@ export function TouchControlsOverlay({
   ersActive = false,
   pitRequested = false,
   limiterOn = false,
+  autoGas = true,
+  onToggleAutoGas,
   onTouchInput,
   onVirtualAction,
 }) {
@@ -44,18 +56,29 @@ export function TouchControlsOverlay({
       steerStyle === 'wheel'
         ? s.wheel
         : (s.left ? 1 : 0) - (s.right ? 1 : 0);
+    const brake = clamp(p.brake, 0, 1);
+    let throttle = clamp(p.gas, 0, 1);
+    if (brake > 0) {
+      throttle = 0;
+    } else if (autoGas && pitPhase === 'none') {
+      throttle = 1;
+    }
     onTouchInput?.({
       steer: clamp(steer, -1, 1),
-      throttle: clamp(p.gas, 0, 1),
-      brake: clamp(p.brake, 0, 1),
+      throttle,
+      brake,
       boost: Boolean(p.boost),
       lookBack: Boolean(p.lookBack),
     });
-  }, [onTouchInput, steerStyle]);
+  }, [onTouchInput, steerStyle, autoGas, pitPhase]);
+
+  useEffect(() => {
+    emitInput();
+  }, [emitInput]);
 
   useEffect(() => {
     return () => {
-      onTouchInput?.({ steer: 0, throttle: 0, brake: 0, boost: false });
+      onTouchInput?.({ steer: 0, throttle: 0, brake: 0, boost: false, lookBack: false });
     };
   }, [onTouchInput]);
 
@@ -63,8 +86,8 @@ export function TouchControlsOverlay({
     if (!el) return 1;
     const rect = el.getBoundingClientRect();
     if (rect.height <= 4) return 1;
-    const ratio = (rect.bottom - event.clientY) / rect.height;
-    return clamp(ratio * 1.12, 0.15, 1);
+    const ratio = clamp((rect.bottom - event.clientY) / rect.height, 0, 1);
+    return clamp(0.85 + ratio * 0.15, 0.85, 1);
   };
 
   const computeHorizontalWheel = (event, el) => {
@@ -79,6 +102,7 @@ export function TouchControlsOverlay({
   const bindDir = (dir) => ({
     onPointerDown: (e) => {
       e.preventDefault();
+      hapticTap();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       pointersRef.current[dir] = e.pointerId;
       steerStateRef.current[dir] = true;
@@ -106,6 +130,7 @@ export function TouchControlsOverlay({
   const bindPedal = (kind, refObj, setter) => ({
     onPointerDown: (e) => {
       e.preventDefault();
+      hapticTap();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       pointersRef.current[kind] = e.pointerId;
       const val = computeVerticalPedal(e, refObj.current);
@@ -138,6 +163,7 @@ export function TouchControlsOverlay({
   const wheelHandlers = {
     onPointerDown: (e) => {
       e.preventDefault();
+      hapticTap();
       e.currentTarget.setPointerCapture?.(e.pointerId);
       pointersRef.current.wheel = e.pointerId;
       const v = computeHorizontalWheel(e, wheelBoxRef.current);
@@ -184,8 +210,10 @@ export function TouchControlsOverlay({
     pointerEvents: 'auto',
   });
 
+  const effectiveGasVisual = brakeValue > 0 ? 0 : (autoGas && pitPhase === 'none' ? 1 : gasValue);
   const pedalH = isPortrait ? 124 : 112;
   const bottomSafe = `calc(${isPortrait ? 12 : 14}px + env(safe-area-inset-bottom, 0px))`;
+  const steerHeight = steerStyle === 'wheel' ? 92 : (isPortrait ? 74 : 78);
 
   return (
     <div
@@ -198,12 +226,45 @@ export function TouchControlsOverlay({
         touchAction: 'none',
       }}
     >
+      {/* Compact Auto-Gas toggle pill above left steering zone */}
+      <button
+        type="button"
+        data-testid="touch-autogas-toggle"
+        aria-pressed={Boolean(autoGas)}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          hapticTap();
+          onToggleAutoGas?.(!autoGas);
+        }}
+        style={{
+          position: 'fixed',
+          bottom: `calc(${steerHeight + (isPortrait ? 24 : 26)}px + env(safe-area-inset-bottom, 0px))`,
+          left: `calc(14px + env(safe-area-inset-left, 0px))`,
+          minHeight: '36px',
+          padding: '0 11px',
+          borderRadius: '999px',
+          border: `2.5px solid ${INK}`,
+          background: autoGas ? '#22c55e' : 'rgba(22,29,38,0.88)',
+          color: autoGas ? INK : '#f1f5f9',
+          fontFamily: 'inherit',
+          fontSize: '10px',
+          fontWeight: 900,
+          letterSpacing: '0.07em',
+          boxShadow: `2px 2px 0 ${INK}`,
+          touchAction: 'none',
+          pointerEvents: 'auto',
+        }}
+      >
+        AUTO GAS: {autoGas ? 'ON' : 'OFF'}
+      </button>
+
       {/* Big tap-anywhere wheel-gun button during pit servicing */}
       {pitPhase === 'servicing' && (
         <button
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('pitAction');
           }}
           style={{
@@ -246,6 +307,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('box');
           }}
           style={quickBtnStyle(pitRequested ? '#f97316' : 'rgba(22,29,38,0.88)')}
@@ -256,6 +318,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('limiter');
           }}
           style={quickBtnStyle(limiterOn ? '#f5c842' : 'rgba(22,29,38,0.88)', limiterOn ? INK : '#f1f5f9')}
@@ -266,6 +329,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('radio');
           }}
           style={quickBtnStyle('#a855f7')}
@@ -276,6 +340,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('camera');
           }}
           style={quickBtnStyle('rgba(22,29,38,0.88)')}
@@ -287,6 +352,7 @@ export function TouchControlsOverlay({
           data-testid="touch-rear-btn"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             e.currentTarget.setPointerCapture?.(e.pointerId);
             pedalsRef.current.lookBack = true;
             setRearHeld(true);
@@ -310,6 +376,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             onVirtualAction?.('pause');
           }}
           style={quickBtnStyle('rgba(22,29,38,0.88)')}
@@ -434,6 +501,7 @@ export function TouchControlsOverlay({
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
+            hapticTap();
             e.currentTarget.setPointerCapture?.(e.pointerId);
             pointersRef.current.boost = e.pointerId;
             pedalsRef.current.boost = true;
@@ -454,8 +522,8 @@ export function TouchControlsOverlay({
             emitInput();
           }}
           style={{
-            width: '54px',
-            height: '58px',
+            width: '60px',
+            height: '62px',
             borderRadius: '14px',
             border: `3px solid ${INK}`,
             background: boostHeld || ersActive ? '#38bdf8' : 'rgba(18,24,33,0.8)',
@@ -474,7 +542,7 @@ export function TouchControlsOverlay({
           ref={brakeBoxRef}
           {...bindPedal('brake', brakeBoxRef, setBrakeValue)}
           style={{
-            width: isPortrait ? '60px' : '64px',
+            width: isPortrait ? '64px' : '68px',
             height: `${pedalH - 18}px`,
             borderRadius: '14px',
             border: `3px solid ${INK}`,
@@ -533,8 +601,10 @@ export function TouchControlsOverlay({
               left: 0,
               right: 0,
               bottom: 0,
-              height: `${Math.round(gasValue * 100)}%`,
-              background: '#22c55e',
+              height: `${Math.round(effectiveGasVisual * 100)}%`,
+              background: autoGas && gasValue === 0 && brakeValue === 0 && pitPhase === 'none'
+                ? 'rgba(34, 197, 94, 0.65)'
+                : '#22c55e',
             }}
           />
           <div

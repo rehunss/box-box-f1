@@ -21,6 +21,7 @@ function createNoopEngine(initialMuted = false, initialVolumes = {}) {
     playImpact() {},
     playGearShift() {},
     playRadioSquelch() {},
+    playPassByWhoosh() {},
     setMuted(next) {
       muted = Boolean(next);
     },
@@ -87,6 +88,7 @@ export function createSoundEngine({
   let radioVolume = clamp01(initialRadioVolume, 1.0);
   let ctx = null;
   let masterGain = null;
+  let masterCompressor = null;
   let engineBus = null;
   let sfxBus = null;
   let radioBus = null;
@@ -134,7 +136,18 @@ export function createSoundEngine({
 
       masterGain = ctx.createGain();
       masterGain.gain.value = muted ? 0 : masterVolume;
-      masterGain.connect(ctx.destination);
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        masterCompressor = ctx.createDynamicsCompressor();
+        masterCompressor.threshold.value = -10;
+        masterCompressor.knee.value = 12;
+        masterCompressor.ratio.value = 6;
+        masterCompressor.attack.value = 0.003;
+        masterCompressor.release.value = 0.12;
+        masterGain.connect(masterCompressor);
+        masterCompressor.connect(ctx.destination);
+      } else {
+        masterGain.connect(ctx.destination);
+      }
 
       // Continuous F1 V6 Hybrid Turbo synth chain
       engineBus = ctx.createGain();
@@ -257,12 +270,21 @@ export function createSoundEngine({
     const throttleBoost = Math.max(0, Math.min(1, Number.isFinite(throttle) ? throttle : 0));
 
     // V6 turbo harmonic sweep (crisp cartoony F1 whine without harsh ear fatigue)
-    const baseFreq = 86 + clampedRpm * 245 + speedFactor * 60;
+    let limiterGainMult = 1;
+    let limiterPitchMult = 1;
+    if (clampedRpm >= 0.965 && throttleBoost > 0.5) {
+      // Subtle 18Hz staccato rev-limiter bounce
+      const pulse = Math.sin(now * Math.PI * 2 * 18);
+      limiterGainMult = pulse > 0 ? 1.0 : 0.72;
+      limiterPitchMult = pulse > 0 ? 1.0 : 0.972;
+    }
+
+    const baseFreq = (86 + clampedRpm * 245 + speedFactor * 60) * limiterPitchMult;
     oscMain.frequency.setTargetAtTime(baseFreq, now, 0.035);
     oscSub.frequency.setTargetAtTime(baseFreq * 2.01, now, 0.035);
     engineFilter.frequency.setTargetAtTime(360 + clampedRpm * 1450 + throttleBoost * 380, now, 0.04);
 
-    const targetEngineGain = 0.045 + clampedRpm * 0.075 + throttleBoost * 0.03;
+    const targetEngineGain = (0.045 + clampedRpm * 0.075 + throttleBoost * 0.03) * limiterGainMult;
     engineGain.gain.setTargetAtTime(targetEngineGain, now, 0.045);
 
     const ersTurboBoost = ersMode === 'deploy' ? 0.034 : ersMode === 'harvest' ? 0.018 : 0.008;
@@ -534,9 +556,47 @@ export function createSoundEngine({
     }
     ctx = null;
     masterGain = null;
+    masterCompressor = null;
     engineBus = null;
     sfxBus = null;
     radioBus = null;
+  }
+
+  function playPassByWhoosh(pan = 0, relativeSpeedKmh = 180) {
+    if (disposed || muted || !ctx || ctx.state !== 'running' || !noiseBuffer) return;
+    const now = ctx.currentTime;
+    const clampedPan = Math.max(-1, Math.min(1, Number.isFinite(pan) ? pan : 0));
+    const relSpeed = Number.isFinite(relativeSpeedKmh) ? Math.abs(relativeSpeedKmh) : 180;
+    const gainScale = Math.max(0.25, Math.min(1.2, relSpeed / 180));
+
+    const src = ctx.createBufferSource();
+    src.buffer = noiseBuffer;
+
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(900, now);
+    filt.frequency.exponentialRampToValueAtTime(240, now + 0.28);
+    filt.Q.value = 2.0;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16 * gainScale, now + 0.065);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    src.connect(filt);
+    filt.connect(g);
+
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clampedPan, now);
+      g.connect(panner);
+      panner.connect(sfxBus);
+    } else {
+      g.connect(sfxBus);
+    }
+
+    src.start(now);
+    src.stop(now + 0.3);
   }
 
   return {
@@ -547,6 +607,7 @@ export function createSoundEngine({
     playImpact,
     playGearShift,
     playRadioSquelch,
+    playPassByWhoosh,
     setMuted,
     isMuted,
     setVolume,

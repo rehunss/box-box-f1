@@ -11,10 +11,10 @@ const TABS = [
 ];
 
 const TAB_DEFAULT_KEYS = {
-  graphics: ['graphicsPreset', 'graphicsDetail', 'resolutionScale', 'shadows', 'spectators', 'antialias', 'radioPortraitMode', 'cameraFov', 'showRacingLine'],
-  controls: ['physicsMode', 'steerSensitivity', 'steerLinearity', 'speedSteerDamping', 'counterSteerAssist', 'touchControlsMode', 'touchSteerStyle'],
+  graphics: ['graphicsPreset', 'graphicsDetail', 'resolutionScale', 'adaptiveDpr', 'shadows', 'spectators', 'antialias', 'radioPortraitMode', 'cameraFov', 'showRacingLine', 'showPerfOverlay'],
+  controls: ['physicsMode', 'steerSensitivity', 'steerLinearity', 'speedSteerDamping', 'counterSteerAssist', 'touchControlsMode', 'touchSteerStyle', 'touchAutoGas', 'tutorialCompleted'],
   controller: ['gamepadDeadzone', 'triggerCurve', 'rumbleStrength', 'adaptiveTriggersEnabled', 'adaptiveTriggerStrength'],
-  audio: ['masterVolume', 'engineVolume', 'sfxVolume', 'radioVolume', 'muted', 'speedUnit', 'showMiniMap', 'radioFrequency'],
+  audio: ['masterVolume', 'engineVolume', 'sfxVolume', 'radioVolume', 'muted', 'speedUnit', 'showMiniMap', 'colorblindMode', 'radioFrequency'],
 };
 
 const REMAP_ACTIONS = [
@@ -378,6 +378,8 @@ export function SettingsModal({
 
         {/* 4-Tab Bar */}
         <div
+          role="tablist"
+          aria-label="Settings categories"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(4, 1fr)',
@@ -393,6 +395,8 @@ export function SettingsModal({
               <button
                 key={t.id}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 data-testid={`settings-tab-${t.id}`}
                 onClick={() => setTab(t.id)}
                 style={{
@@ -445,6 +449,17 @@ export function SettingsModal({
               />
 
               <PillGroup
+                label="GRAPHICS DETAIL"
+                desc="Selects trackside mesh and material complexity independently of the preset."
+                value={settings.graphicsDetail || 'preview'}
+                onChange={(v) => update({ graphicsDetail: v })}
+                options={[
+                  { id: 'preview', label: 'STANDARD' },
+                  { id: 'high', label: 'HIGH DETAIL' },
+                ]}
+              />
+
+              <PillGroup
                 label="RESOLUTION SCALE"
                 desc="Internal 3D pixel density. Lower values boost FPS on phones and laptops."
                 value={settings.resolutionScale}
@@ -456,6 +471,59 @@ export function SettingsModal({
                   { id: 1.5, label: '1.5x' },
                 ]}
               />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.adaptiveDpr)}
+                    data-testid="settings-adaptive-dpr-toggle"
+                    onClick={() => update({ adaptiveDpr: !settings.adaptiveDpr })}
+                    style={{
+                      width: '100%',
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${settings.adaptiveDpr ? '#22c55e' : INK}`,
+                      background: settings.adaptiveDpr ? '#22c55e' : '#222c38',
+                      color: settings.adaptiveDpr ? INK : '#cbd5e1',
+                      fontFamily: 'inherit',
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ADAPTIVE DPR: {settings.adaptiveDpr ? 'ON' : 'OFF'}
+                  </button>
+                  <div style={{ fontSize: '9px', color: '#94a3b8', marginTop: '3px', fontWeight: 600 }}>
+                    Automatically adjusts resolution during heavy scenes to keep frame rate smooth.
+                  </div>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.showPerfOverlay)}
+                    data-testid="settings-perf-overlay-toggle"
+                    onClick={() => update({ showPerfOverlay: !settings.showPerfOverlay })}
+                    style={{
+                      width: '100%',
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${settings.showPerfOverlay ? '#38bdf8' : INK}`,
+                      background: settings.showPerfOverlay ? '#38bdf8' : '#222c38',
+                      color: settings.showPerfOverlay ? INK : '#cbd5e1',
+                      fontFamily: 'inherit',
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    PERF OVERLAY: {settings.showPerfOverlay ? 'ON' : 'OFF'}
+                  </button>
+                  <div style={{ fontSize: '9px', color: '#94a3b8', marginTop: '3px', fontWeight: 600 }}>
+                    Shows a compact live FPS and frame-time badge while driving.
+                  </div>
+                </div>
+              </div>
 
               <PillGroup
                 label="GRANDSTAND SPECTATORS"
@@ -486,6 +554,7 @@ export function SettingsModal({
                 <div>
                   <button
                     type="button"
+                    aria-pressed={Boolean(settings.shadows)}
                     onClick={() => update({ shadows: !settings.shadows })}
                     style={{
                       width: '100%',
@@ -509,6 +578,7 @@ export function SettingsModal({
                 <div>
                   <button
                     type="button"
+                    aria-pressed={Boolean(settings.antialias)}
                     onClick={() => update({ antialias: !settings.antialias })}
                     style={{
                       width: '100%',
@@ -534,6 +604,7 @@ export function SettingsModal({
               <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                 <button
                   type="button"
+                  aria-pressed={settings.showRacingLine !== false}
                   data-testid="settings-racing-line-toggle"
                   onClick={() => update({ showRacingLine: !(settings.showRacingLine !== false) })}
                   style={{
@@ -651,6 +722,59 @@ export function SettingsModal({
                   { id: 'wheel', label: 'DRAG WHEEL' },
                 ]}
               />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.touchAutoGas)}
+                    data-testid="settings-touch-autogas-toggle"
+                    onClick={() => update({ touchAutoGas: !settings.touchAutoGas })}
+                    style={{
+                      width: '100%',
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${settings.touchAutoGas ? '#22c55e' : INK}`,
+                      background: settings.touchAutoGas ? '#22c55e' : '#222c38',
+                      color: settings.touchAutoGas ? INK : '#cbd5e1',
+                      fontFamily: 'inherit',
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    TOUCH AUTO-GAS: {settings.touchAutoGas ? 'ON' : 'OFF'}
+                  </button>
+                  <div style={{ fontSize: '9px', color: '#94a3b8', marginTop: '3px', fontWeight: 600 }}>
+                    Automatically accelerates on mobile touch unless you press brake.
+                  </div>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(settings.tutorialCompleted)}
+                    data-testid="settings-tutorial-toggle"
+                    onClick={() => update({ tutorialCompleted: !settings.tutorialCompleted })}
+                    style={{
+                      width: '100%',
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${settings.tutorialCompleted ? '#38bdf8' : INK}`,
+                      background: settings.tutorialCompleted ? '#38bdf8' : '#222c38',
+                      color: settings.tutorialCompleted ? INK : '#cbd5e1',
+                      fontFamily: 'inherit',
+                      fontSize: '10.5px',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    TUTORIAL: {settings.tutorialCompleted ? 'DONE' : 'SHOW NEXT RACE'}
+                  </button>
+                  <div style={{ fontSize: '9px', color: '#94a3b8', marginTop: '3px', fontWeight: 600 }}>
+                    Toggle off to replay the quick on-track controls intro.
+                  </div>
+                </div>
+              </div>
             </>
           )}
 
@@ -860,6 +984,7 @@ export function SettingsModal({
                 <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
                   <button
                     type="button"
+                    aria-pressed={Boolean(settings.adaptiveTriggersEnabled)}
                     onClick={() => update({ adaptiveTriggersEnabled: !settings.adaptiveTriggersEnabled })}
                     style={{
                       minHeight: '32px',
@@ -944,6 +1069,7 @@ export function SettingsModal({
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
                 <button
                   type="button"
+                  aria-pressed={Boolean(settings.muted)}
                   onClick={() => update({ muted: !settings.muted })}
                   style={{
                     minHeight: '38px',
@@ -961,6 +1087,7 @@ export function SettingsModal({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={Boolean(settings.showMiniMap)}
                   onClick={() => update({ showMiniMap: !settings.showMiniMap })}
                   style={{
                     minHeight: '38px',
@@ -976,6 +1103,32 @@ export function SettingsModal({
                 >
                   MINI-MAP: {settings.showMiniMap ? 'ON' : 'OFF'}
                 </button>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                <button
+                  type="button"
+                  aria-pressed={Boolean(settings.colorblindMode)}
+                  data-testid="settings-colorblind-toggle"
+                  onClick={() => update({ colorblindMode: !settings.colorblindMode })}
+                  style={{
+                    width: '100%',
+                    minHeight: '36px',
+                    borderRadius: '6px',
+                    border: `2px solid ${settings.colorblindMode ? '#f5c842' : INK}`,
+                    background: settings.colorblindMode ? '#f5c842' : '#222c38',
+                    color: settings.colorblindMode ? INK : '#cbd5e1',
+                    fontFamily: 'inherit',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                  }}
+                >
+                  COLORBLIND MODE: {settings.colorblindMode ? 'ON' : 'OFF'}
+                </button>
+                <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: 600 }}>
+                  Adds distinct shape symbols to tyre compounds and sector delta indicators.
+                </div>
               </div>
 
               <PillGroup

@@ -114,8 +114,29 @@ export function TopLeftRaceBadge({ hud, palette, fieldSize = 22, playerPosition 
                   </span>
                 )}
               </div>
-              <div style={{ fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.07em', color: '#9fb0c4' }}>
-                BEST <span style={{ color: '#c8f542' }}>{formatLapTime(bestLapTime)}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.07em', color: '#9fb0c4' }}>
+                <span>
+                  BEST <span style={{ color: '#c8f542' }}>{formatLapTime(bestLapTime)}</span>
+                </span>
+                {Number.isFinite(hud?.liveDeltaSec) && (
+                  <span
+                    data-testid="live-lap-delta"
+                    style={{
+                      background: hud.liveDeltaSec <= 0 ? '#22c55e' : '#ef4444',
+                      color: hud.liveDeltaSec <= 0 ? INK : '#ffffff',
+                      border: `1.5px solid ${INK}`,
+                      borderRadius: '3px',
+                      padding: '0.5px 4px',
+                      fontSize: '9px',
+                      fontWeight: 900,
+                      letterSpacing: '0.03em',
+                      lineHeight: 1.15,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {hud.liveDeltaSec <= 0 ? '▼' : '▲'} {hud.liveDeltaSec > 0 ? '+' : ''}{hud.liveDeltaSec.toFixed(2)}s
+                  </span>
+                )}
               </div>
             </div>
           </div>

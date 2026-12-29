@@ -1,11 +1,12 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { CircleGeometry, MeshBasicMaterial } from 'three';
+import { CircleGeometry, CylinderGeometry, Mesh, MeshBasicMaterial, MeshStandardMaterial } from 'three';
 import { applyCar2026Livery, createCar2026, setCar2026Motion } from '../../borrowed/vehicle/model2026.js';
 import { disposeObject3D } from './disposeUtils.js';
 
 const OLED_UPDATE_INTERVAL = 1 / 15; // ~15 Hz max OLED redraw rate
 const FLY_OFF_DURATION = 1.3;
+const LOD_HIDE_DIST_SQ = 90 * 90;
 
 const SHARED_SHADOW_GEO = new CircleGeometry(1, 18);
 const SHARED_SHADOW_MAT = new MeshBasicMaterial({
@@ -15,11 +16,23 @@ const SHARED_SHADOW_MAT = new MeshBasicMaterial({
   depthWrite: false,
 });
 
+const SHARED_BRAKE_DISC_GEO = new CylinderGeometry(0.172, 0.172, 0.036, 16);
+SHARED_BRAKE_DISC_GEO.rotateZ(-Math.PI / 2);
+
+const SHARED_SKIP_SET = new Set([SHARED_SHADOW_GEO, SHARED_SHADOW_MAT, SHARED_BRAKE_DISC_GEO]);
+
 const UPRIGHT_KEYS = [
-  ['fl', 'front-left-upright'],
-  ['fr', 'front-right-upright'],
-  ['rl', 'rear-left-upright'],
-  ['rr', 'rear-right-upright'],
+  ['fl', 'front-left-upright', 1],
+  ['fr', 'front-right-upright', -1],
+  ['rl', 'rear-left-upright', 1],
+  ['rr', 'rear-right-upright', -1],
+];
+
+const LOD_DETAIL_NAMES = [
+  'cockpit-steering',
+  'steering-wheel',
+  'driver-arms',
+  'halo-dorsal-pod',
 ];
 
 function snapshotTransform(obj) {
@@ -204,7 +217,7 @@ function applyDamageVisuals(parts, flyOff, s, dt, elapsedTime) {
   }
 }
 
-function applyCarTransformAndMotion(group, tilt, shadowMesh, car, parts, flyOff, s, dt, elapsedTime, updateOled) {
+function applyCarTransformAndMotion(group, tilt, shadowMesh, car, parts, flyOff, s, dt, elapsedTime, updateOled, skipMotionDetail = false) {
   const rx = s.renderX ?? s.x;
   const rz = s.renderZ ?? s.z;
   const rHeading = s.renderHeading ?? s.heading;
@@ -232,7 +245,7 @@ function applyCarTransformAndMotion(group, tilt, shadowMesh, car, parts, flyOff,
     speed: Math.round(Math.abs(s.speed ?? 0) * 3.6),
     rpm: s.rpm ?? 0.18,
     ers: s.ers ?? 1,
-    updateOled,
+    updateOled: skipMotionDetail ? false : updateOled,
   });
 
   applyDamageVisuals(parts, flyOff, s, dt, elapsedTime);
@@ -256,6 +269,22 @@ export const Car2026Rig = React.memo(function Car2026Rig({
   const oledTimerRef = useRef(OLED_UPDATE_INTERVAL);
   const lastAppliedCompoundRef = useRef(compound);
   const flyOffRef = useRef({ frontWing: -1, rearWing: -1 });
+  const lodHiddenRef = useRef(false);
+  const brakeGlowRef = useRef(0);
+  const brakeDiscsRef = useRef([]);
+  const brakeDiscsVisibleRef = useRef(false);
+
+  const brakeMat = useMemo(() => new MeshStandardMaterial({
+    color: '#2b1c18',
+    emissive: '#ff3b08',
+    emissiveIntensity: 0,
+    roughness: 0.55,
+    metalness: 0.35,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+    toneMapped: false,
+  }), []);
 
   const car = useMemo(() => {
     const built = createCar2026({ team, number, compound, enableSteeringOled });
@@ -270,10 +299,47 @@ export const Car2026Rig = React.memo(function Car2026Rig({
     return built;
   }, []);
 
+  // Attach 4 lightweight emissive carbon brake-disc glow meshes inside the wheel uprights
+  useEffect(() => {
+    const attached = [];
+    const discs = [];
+    for (let i = 0; i < UPRIGHT_KEYS.length; i += 1) {
+      const [key, name, side] = UPRIGHT_KEYS[i];
+      const upright = car.getObjectByName(name);
+      if (!upright) continue;
+      const disc = new Mesh(SHARED_BRAKE_DISC_GEO, brakeMat);
+      disc.name = `brake-disc-glow-${key}`;
+      disc.position.set(side * 0.012, 0, 0);
+      disc.visible = false;
+      disc.castShadow = false;
+      disc.receiveShadow = false;
+      upright.add(disc);
+      attached.push({ upright, disc });
+      discs.push(disc);
+    }
+    brakeDiscsRef.current = discs;
+    return () => {
+      brakeDiscsRef.current = [];
+      for (let i = 0; i < attached.length; i += 1) {
+        attached[i].upright.remove(attached[i].disc);
+      }
+    };
+  }, [car, brakeMat]);
+
+  const lodDetailObjects = useMemo(() => {
+    const list = [];
+    for (let i = 0; i < LOD_DETAIL_NAMES.length; i += 1) {
+      const obj = car.getObjectByName(LOD_DETAIL_NAMES[i]);
+      if (obj) list.push(obj);
+    }
+    return list;
+  }, [car]);
+
   // Prevent WebGL VRAM leaks when 22 car rigs unmount on race exit / restart
   useEffect(() => () => {
-    disposeObject3D(car);
-  }, [car]);
+    disposeObject3D(car, SHARED_SKIP_SET);
+    brakeMat.dispose();
+  }, [car, brakeMat]);
 
   const damageParts = useMemo(() => {
     const sidepodParts = [];
@@ -342,7 +408,7 @@ export const Car2026Rig = React.memo(function Car2026Rig({
     applyCarTransformAndMotion(group, tiltRef.current, shadowRef.current, car, damageParts, flyOffRef.current, s, 0, 0, enableSteeringOled);
   }, [car, damageParts, carState, stateRef, compound, enableSteeringOled]);
 
-  useFrame(({ clock }, delta) => {
+  useFrame(({ clock, camera }, delta) => {
     const group = groupRef.current;
     const s = carState ?? stateRef?.current;
     if (!group || !s) return;
@@ -354,8 +420,45 @@ export const Car2026Rig = React.memo(function Car2026Rig({
       applyCar2026Livery(car, { team, number, compound: liveCompound, tCamColor });
     }
 
+    // Distance LOD for non-player cars (> 90m hides fine interior/detail meshes & skips OLED redraws)
+    let isFarLod = false;
+    if (!enableSteeringOled && camera) {
+      const rx = s.renderX ?? s.x ?? 0;
+      const rz = s.renderZ ?? s.z ?? 0;
+      const dx = rx - camera.position.x;
+      const dz = rz - camera.position.z;
+      isFarLod = dx * dx + dz * dz > LOD_HIDE_DIST_SQ;
+      if (isFarLod !== lodHiddenRef.current) {
+        lodHiddenRef.current = isFarLod;
+        const vis = !isFarLod;
+        for (let i = 0; i < lodDetailObjects.length; i += 1) {
+          lodDetailObjects[i].visible = vis;
+        }
+      }
+    }
+
+    // Emissive carbon brake-disc glow (heats up under heavy high-speed braking, cools over ~1.5s)
+    const heavyBrake = (s.brake ?? 0) > 0.55 && Math.abs(s.speed ?? 0) > 30;
+    const prevGlow = brakeGlowRef.current;
+    const nextGlow = heavyBrake
+      ? Math.min(1, prevGlow + clampedDt * 5.2)
+      : Math.max(0, prevGlow - clampedDt / 1.5);
+    brakeGlowRef.current = nextGlow;
+    if (nextGlow !== prevGlow) {
+      brakeMat.emissiveIntensity = nextGlow * 3.4;
+      brakeMat.opacity = Math.min(0.95, nextGlow * 1.15);
+    }
+    const showDiscs = nextGlow > 0.02 && !isFarLod;
+    if (showDiscs !== brakeDiscsVisibleRef.current) {
+      brakeDiscsVisibleRef.current = showDiscs;
+      const discs = brakeDiscsRef.current;
+      for (let i = 0; i < discs.length; i += 1) {
+        discs[i].visible = showDiscs;
+      }
+    }
+
     let updateOled = false;
-    if (enableSteeringOled) {
+    if (enableSteeringOled && !isFarLod) {
       oledTimerRef.current += clampedDt;
       if (oledTimerRef.current >= OLED_UPDATE_INTERVAL) {
         oledTimerRef.current = 0;
@@ -374,6 +477,7 @@ export const Car2026Rig = React.memo(function Car2026Rig({
       clampedDt,
       clock.elapsedTime,
       updateOled,
+      isFarLod,
     );
   });
 

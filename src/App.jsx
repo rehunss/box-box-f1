@@ -891,6 +891,14 @@ export function App() {
     () => handleUpdateSettings({ muted: !settingsRef.current.muted }),
     [handleUpdateSettings],
   );
+  const handleToggleAutoGas = useCallback(
+    () => handleUpdateSettings({ touchAutoGas: !(settingsRef.current.touchAutoGas !== false) }),
+    [handleUpdateSettings],
+  );
+  const handlePassByWhoosh = useCallback(
+    (pan, spd) => soundEngineRef.current?.playPassByWhoosh?.(pan, spd),
+    [],
+  );
 
   const handleManualRadio = useCallback(() => {
     soundEngineRef.current?.unlock();
@@ -1386,6 +1394,7 @@ export function App() {
         activeComicCue={activeRadio?.cueType ?? null}
         inputRef={inputRef}
         onHudUpdate={handleHudUpdate}
+        onPassByWhoosh={handlePassByWhoosh}
       />
       <BroadcastHud
         hud={hud}
@@ -1430,6 +1439,7 @@ export function App() {
         onSkipToPodium={handleSkipToPodium}
         onTouchInput={handleTouchInput}
         onVirtualAction={handleVirtualAction}
+        onToggleAutoGas={handleToggleAutoGas}
         onTutorialSkip={handleTutorialSkip}
         onTutorialNext={handleTutorialSkip}
         onTutorialGraduate={handleTutorialGraduate}

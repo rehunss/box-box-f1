@@ -92,6 +92,7 @@ export function createCameraRigState() {
     followHeading: 0,
     smoothSteer: 0,
     smoothSlip: 0,
+    smoothApexYaw: 0,
     lookYaw: 0,
     lookPitch: 0,
     lookBackActive: false,
@@ -423,7 +424,31 @@ export function updateArcadeCamera(camera, mode, carState, dt, rigState, baseFov
     }
   }
 
-  computeRumble(_rumble, carState, clampedDt, rigState, rumbleScale);
+  // Apply Apex Look-Ahead (±3.5° / 0.06 rad smooth horizontal bias) in chase/cockpit/tcam
+  const apexEligible = !lookBackRequested && !isPitStopCam && (activeMode === 'chase' || activeMode === 'cockpit' || activeMode === 'tcam');
+  const apexSpeedFactor = clamp(speed / 35, 0, 1);
+  const targetApexYaw = apexEligible
+    ? clamp(rigState.smoothSteer * 0.28, -0.06, 0.06) * apexSpeedFactor
+    : 0;
+  if (shouldSnap || clampedDt <= 0) {
+    rigState.smoothApexYaw = targetApexYaw;
+  } else {
+    rigState.smoothApexYaw = (rigState.smoothApexYaw ?? 0) + (targetApexYaw - (rigState.smoothApexYaw ?? 0)) * expAlpha(7.5, clampedDt);
+  }
+  if (Math.abs(rigState.smoothApexYaw) > 0.0005) {
+    const eyeX = _renderPos.x;
+    const eyeZ = _renderPos.z;
+    const lx = _renderLook.x - eyeX;
+    const lz = _renderLook.z - eyeZ;
+    const cosA = Math.cos(rigState.smoothApexYaw);
+    const sinA = Math.sin(rigState.smoothApexYaw);
+    // Rotate lookAt horizontally around camera eye (+steer => look toward corner apex)
+    _renderLook.x = eyeX + lx * cosA + lz * sinA;
+    _renderLook.z = eyeZ - lx * sinA + lz * cosA;
+  }
+
+  const reducedMotionScale = lookInput?.reducedMotion ? 0.2 : 1.0;
+  computeRumble(_rumble, carState, clampedDt, rigState, rumbleScale * reducedMotionScale);
 
   // Quadratic impact camera trauma (shake = trauma^2) on crashes & sudden wall hits
   const impactEvt = carState.damage?.lastImpactEvent;
@@ -441,7 +466,7 @@ export function updateArcadeCamera(camera, mode, carState, dt, rigState, baseFov
   if ((rigState.trauma ?? 0) > 0.001) {
     rigState.trauma = Math.max(0, rigState.trauma - clampedDt * 2.6);
     rigState.traumaPhase = (rigState.traumaPhase ?? 0) + clampedDt * 58;
-    const shake = rigState.trauma * rigState.trauma * (isOnboard ? 0.45 : 1.0);
+    const shake = rigState.trauma * rigState.trauma * (isOnboard ? 0.45 : 1.0) * reducedMotionScale;
     const tp = rigState.traumaPhase;
     _rumble.x += Math.sin(tp * 1.91) * 0.22 * shake;
     _rumble.y += (Math.sin(tp * 2.73) * 0.7 + Math.cos(tp * 3.41) * 0.3) * 0.18 * shake;

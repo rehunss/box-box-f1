@@ -1,10 +1,11 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Color, Object3D } from 'three';
 import { SILVERSTONE_GRANDSTANDS } from './SilverstoneCircuitV2.jsx';
 import { sampleTrack } from '../../borrowed/circuit/path.js';
 import { createRandom } from '../../borrowed/circuit/environment.js';
 import { TEAMS_2026 } from '../../borrowed/vehicle/liveries2026.js';
+import { disposeObject3D } from './disposeUtils.js';
 
 const SKIN_AND_CAP_TONES = [
   '#f2c9a5', '#e4b38b', '#c68b59', '#8d5524',
@@ -73,6 +74,10 @@ export const SpectatorCrowd = React.memo(function SpectatorCrowd({ cheerIntensit
   const torsoRef = useRef(null);
   const headRef = useRef(null);
   const phaseRef = useRef(0);
+
+  useEffect(() => () => {
+    disposeObject3D(groupRef.current);
+  }, []);
 
   const allSpectators = useMemo(buildSpectatorPlacements, []);
   const spectators = useMemo(() => {

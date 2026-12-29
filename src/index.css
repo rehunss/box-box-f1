@@ -43,3 +43,8 @@ input[type="range"] {
   font-family: inherit;
   -webkit-tap-highlight-color: transparent;
 }
+
+:focus-visible {
+  outline: 2.5px solid #ffd22b;
+  outline-offset: 2px;
+}

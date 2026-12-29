@@ -4,6 +4,8 @@ import { setCarCompound } from './arcadePhysics.js';
 import { repairDamageInPit } from './damageModel.js';
 
 export const PIT_CORNERS = Object.freeze(['fl', 'fr', 'rl', 'rr']);
+export const PIT_INPUT_BUFFER_S = 0.08;
+export const PIT_COYOTE_TIME_S = 0.055;
 
 const SWEET_MIN = 0.38;
 const SWEET_MAX = 0.62;
@@ -94,6 +96,7 @@ export function createCarPitState(defaultNextCompound = 'medium') {
     aiServiceDuration: 2.6,
     releasingTimer: 0,
     hitLockout: 0,
+    lastActionForgiven: null,
   };
 }
 
@@ -142,13 +145,35 @@ export function triggerPitWheelAction(pitState, eventBus = null, raceTime = 0, t
   if (pitState.activeCornerIndex >= 4 || pitState.hitLockout > 0) return null;
 
   const c = pitState.cursor;
+  const dir = pitState.cursorDir >= 0 ? 1 : -1;
+  const speed = Math.max(0.5, Number.isFinite(pitState.cursorSpeed) ? pitState.cursorSpeed : 2.15);
+  const bufferDist = PIT_INPUT_BUFFER_S * speed;
+  const coyoteDist = PIT_COYOTE_TIME_S * speed;
+
   let result = 'fumble';
+  let forgiven = null;
+
   if (c >= SWEET_MIN && c <= SWEET_MAX) {
     result = 'perfect';
+  } else if (
+    (dir > 0 && c > SWEET_MAX && c <= SWEET_MAX + coyoteDist) ||
+    (dir < 0 && c < SWEET_MIN && c >= SWEET_MIN - coyoteDist)
+  ) {
+    // Coyote time: cursor exited green zone within 0.055s
+    result = 'good';
+    forgiven = 'coyote';
+  } else if (
+    (dir > 0 && c < SWEET_MIN && c >= SWEET_MIN - bufferDist) ||
+    (dir < 0 && c > SWEET_MAX && c <= SWEET_MAX + bufferDist)
+  ) {
+    // Input buffer: action queued up to 0.08s before entering green zone
+    result = 'good';
+    forgiven = 'buffer';
   } else if (c >= GOOD_MIN && c <= GOOD_MAX) {
     result = 'good';
   }
 
+  pitState.lastActionForgiven = forgiven;
   applyCornerResult(pitState, result, eventBus, raceTime, teamId, true);
   return result;
 }

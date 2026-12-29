@@ -29,6 +29,17 @@ import {
   snapCameraRig,
   updateArcadeCamera,
 } from './CameraRig.js';
+import {
+  createAdaptiveDprState,
+  stepAdaptiveDpr,
+} from './adaptiveDpr.js';
+import {
+  commitCompletedLap,
+  createLapDeltaTracker,
+  getLiveDeltaSeconds,
+  recordLapSample,
+  resetCurrentLapTrace,
+} from '../sim/lapDelta.js';
 import { Car2026Rig } from './Car2026Rig.jsx';
 import { DrivingFx } from './DrivingFx.jsx';
 import { SilverstoneCircuitV2 } from './SilverstoneCircuitV2.jsx';
@@ -152,7 +163,7 @@ function cloneDamage(dmg) {
   };
 }
 
-function buildHudSnapshot(race, drainedEvents = [], lastInput = null) {
+function buildHudSnapshot(race, drainedEvents = [], lastInput = null, extra = null) {
   const playerEntry = race.cars[race.playerIndex] ?? race.cars[0];
   const s = playerEntry.state;
   const standings = getRaceClassification(race);
@@ -225,6 +236,9 @@ function buildHudSnapshot(race, drainedEvents = [], lastInput = null) {
     activeDevice: lastInput?.activeDevice ?? 'keyboard',
     glyphFamily: lastInput?.glyphFamily ?? 'xbox',
     lookBack: Boolean(lastInput?.lookBack),
+    // Step 20 fields
+    liveDeltaSec: extra?.liveDeltaSec ?? null,
+    perf: extra?.perf ?? null,
   };
 }
 
@@ -295,8 +309,9 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   inputRef,
   mouseLookRef,
   onHudUpdate,
+  onPassByWhoosh,
 }) {
-  const { camera, scene } = useThree();
+  const { camera, scene, gl } = useThree();
   const keyLightRef = useRef(null);
   const lightTarget = useMemo(() => new Object3D(), []);
   const eventBusRef = useRef(null);
@@ -388,12 +403,52 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   const lastComicCueRef = useRef(activeComicCue);
   const onHudUpdateRef = useRef(onHudUpdate);
   onHudUpdateRef.current = onHudUpdate;
+  const onPassByWhooshRef = useRef(onPassByWhoosh);
+  onPassByWhooshRef.current = onPassByWhoosh;
   const onTutorialUpdateRef = useRef(onTutorialUpdate);
   onTutorialUpdateRef.current = onTutorialUpdate;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const qaLookRef = useRef(null);
   const lastInputSnapshotRef = useRef(IDLE_INPUT);
+
+  const initialMaxDpr = settings?.resolutionScale
+    ? settings.resolutionScale
+    : (typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 1.5) : 1);
+  const adaptiveDprRef = useRef(null);
+  if (!adaptiveDprRef.current) {
+    adaptiveDprRef.current = createAdaptiveDprState({ maxDpr: initialMaxDpr, minDpr: 0.75 });
+  }
+  const perfRef = useRef({ fps: 60, emaMs: 16.7, dpr: initialMaxDpr });
+  const lapDeltaRef = useRef(null);
+  if (!lapDeltaRef.current) {
+    lapDeltaRef.current = createLapDeltaTracker();
+  }
+  const hitstopTimerRef = useRef(0);
+  const lastHitstopImpactSeqRef = useRef(0);
+  const passByCooldownRef = useRef(0);
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotionRef.current = Boolean(mq.matches);
+    const onChange = (e) => { reducedMotionRef.current = Boolean(e.matches); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else if (mq.removeListener) mq.removeListener(onChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      gl.compile(scene, camera);
+    } catch {
+      // Safe shader warmup failure ignored
+    }
+  }, [gl, scene, camera]);
 
   const effectiveDetail = settings?.graphicsDetail ?? graphicsDetail ?? 'preview';
   const effectiveSpectators = settings?.spectators ?? 'full';
@@ -837,6 +892,10 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     playerPitStateRef.current = player.pitState ?? null;
     eventBusRef.current.clear();
     accumulatorRef.current = 0;
+    hitstopTimerRef.current = 0;
+    lastHitstopImpactSeqRef.current = 0;
+    passByCooldownRef.current = 0;
+    lapDeltaRef.current = createLapDeltaTracker();
     lastLightsRef.current = race.lightsOn ?? 0;
     lastFlagRef.current = race.flagSignal ?? 'GREEN';
     lastPitReqFlagRef.current = Boolean(player.pitState?.pitRequested);
@@ -874,23 +933,34 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     playerPitStateRef.current = playerEntry.pitState ?? null;
     const baseFov = settingsRef.current?.cameraFov ?? 48;
 
+    const dprRes = stepAdaptiveDpr(adaptiveDprRef.current, clampedDelta);
+    perfRef.current = { fps: dprRes.fps, emaMs: dprRes.emaMs, dpr: dprRes.dpr };
+    if (settingsRef.current?.adaptiveDpr !== false && dprRes.changed) {
+      gl.setPixelRatio(dprRes.dpr);
+    }
+
+    const reducedMotion = reducedMotionRef.current || Boolean(settingsRef.current?.reducedMotion);
+
     if (paused) {
       accumulatorRef.current = 0;
       syncLightToCar(playerState);
-      updateArcadeCamera(camera, cameraMode, playerState, 0, cameraRigRef.current, baseFov);
+      updateArcadeCamera(camera, cameraMode, playerState, 0, cameraRigRef.current, baseFov, { reducedMotion });
       return;
     }
 
     const input = inputRef?.current ? inputRef.current.getInput() : IDLE_INPUT;
     const ml = mouseLookRef?.current;
-    const effectiveLook = qaLookRef.current ?? {
-      lookX: input.lookX ?? 0,
-      lookY: input.lookY ?? 0,
-      lookBack: Boolean(input.lookBack),
-      mouseYaw: ml?.mouseYaw ?? 0,
-      mousePitch: ml?.mousePitch ?? 0,
-      mouseActive: Boolean(ml?.mouseActive),
-    };
+    const effectiveLook = qaLookRef.current
+      ? { ...qaLookRef.current, reducedMotion }
+      : {
+          lookX: input.lookX ?? 0,
+          lookY: input.lookY ?? 0,
+          lookBack: Boolean(input.lookBack),
+          mouseYaw: ml?.mouseYaw ?? 0,
+          mousePitch: ml?.mousePitch ?? 0,
+          mouseActive: Boolean(ml?.mouseActive),
+          reducedMotion,
+        };
     lastInputSnapshotRef.current = {
       activeDevice: input.activeDevice ?? 'keyboard',
       glyphFamily: input.glyphFamily ?? 'xbox',
@@ -911,18 +981,38 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
         applyRemoteEdgeActions(race, remoteData.edgesById, eventBusRef.current);
       }
 
-      accumulatorRef.current += clampedDelta;
-      let steps = 0;
-      while (accumulatorRef.current >= FIXED_DT && steps < MAX_SUBSTEPS) {
-        stepRace(race, input, FIXED_DT, SILVERSTONE_TRACK, eventBusRef.current, {
-          handling,
-          humanInputsById,
-        });
-        accumulatorRef.current -= FIXED_DT;
-        steps += 1;
-      }
-      if (steps === MAX_SUBSTEPS && accumulatorRef.current > FIXED_DT) {
-        accumulatorRef.current = 0;
+      // Micro-Hitstop (0.045s) ONLY in solo realistic mode on heavy player impact (severity >= 0.65)
+      if (hitstopTimerRef.current > 0) {
+        hitstopTimerRef.current = Math.max(0, hitstopTimerRef.current - clampedDelta);
+      } else {
+        accumulatorRef.current += clampedDelta;
+        let steps = 0;
+        while (accumulatorRef.current >= FIXED_DT && steps < MAX_SUBSTEPS) {
+          stepRace(race, input, FIXED_DT, SILVERSTONE_TRACK, eventBusRef.current, {
+            handling,
+            humanInputsById,
+          });
+          accumulatorRef.current -= FIXED_DT;
+          steps += 1;
+        }
+        if (steps === MAX_SUBSTEPS && accumulatorRef.current > FIXED_DT) {
+          accumulatorRef.current = 0;
+        }
+
+        const isSoloRealistic =
+          mode === 'race' &&
+          (playerState.physicsMode ?? race.physicsMode) === 'realistic';
+        const impactEvt = playerState.damage?.lastImpactEvent;
+        if (
+          isSoloRealistic &&
+          impactEvt &&
+          impactEvt.seq > lastHitstopImpactSeqRef.current
+        ) {
+          lastHitstopImpactSeqRef.current = impactEvt.seq;
+          if ((impactEvt.severity ?? 0) >= 0.65) {
+            hitstopTimerRef.current = 0.045;
+          }
+        }
       }
 
       const alpha = Math.max(0, Math.min(1, accumulatorRef.current / FIXED_DT));
@@ -949,6 +1039,44 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
           cameraCycles: cameraCyclesRef.current,
           radioTriggers: radioTriggersRef.current,
         }, clampedDelta);
+      }
+    }
+
+    // Record live lap delta sample during racing
+    if (race.phase === 'racing') {
+      recordLapSample(lapDeltaRef.current, playerState.progress ?? 0, playerState.lapTime ?? 0);
+    }
+
+    // Detect close high-speed overtakes against AI cars for pass-by whoosh SFX
+    passByCooldownRef.current = Math.max(0, passByCooldownRef.current - clampedDelta);
+    if (race.phase === 'racing' && passByCooldownRef.current <= 0 && onPassByWhooshRef.current) {
+      const px = playerState.renderX ?? playerState.x ?? 0;
+      const pz = playerState.renderZ ?? playerState.z ?? 0;
+      const ph = playerState.renderHeading ?? playerState.heading ?? 0;
+      const pvx = playerState.vx ?? Math.sin(ph) * (playerState.speed ?? 0);
+      const pvz = playerState.vz ?? Math.cos(ph) * (playerState.speed ?? 0);
+      const rightX = -Math.cos(ph);
+      const rightZ = Math.sin(ph);
+      for (let i = 0; i < race.cars.length; i += 1) {
+        if (i === race.playerIndex) continue;
+        const other = race.cars[i];
+        const os = other?.state;
+        if (!os) continue;
+        const dx = (os.renderX ?? os.x ?? 0) - px;
+        const dz = (os.renderZ ?? os.z ?? 0) - pz;
+        if (dx * dx + dz * dz < 36) {
+          const oh = os.renderHeading ?? os.heading ?? 0;
+          const ovx = os.vx ?? Math.sin(oh) * (os.speed ?? 0);
+          const ovz = os.vz ?? Math.cos(oh) * (os.speed ?? 0);
+          const relSpeedKmh = Math.hypot(pvx - ovx, pvz - ovz) * 3.6;
+          if (relSpeedKmh > 60) {
+            const lat = dx * rightX + dz * rightZ;
+            const pan = Math.max(-1, Math.min(1, lat / 4));
+            onPassByWhooshRef.current(pan, relSpeedKmh);
+            passByCooldownRef.current = 0.9;
+            break;
+          }
+        }
       }
     }
 
@@ -998,10 +1126,27 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     if (hudTimerRef.current >= HUD_UPDATE_INTERVAL) {
       hudTimerRef.current = 0;
       const drainedEvents = eventBusRef.current.drain();
+      for (let i = 0; i < drainedEvents.length; i += 1) {
+        const evt = drainedEvents[i];
+        if (evt?.type === 'lapComplete' && evt?.payload?.isPlayer !== false) {
+          commitCompletedLap(
+            lapDeltaRef.current,
+            evt.payload?.lapTime ?? playerState.lastLapTime,
+            evt.payload?.valid !== false,
+          );
+          resetCurrentLapTrace(lapDeltaRef.current);
+        }
+      }
+      const liveDeltaSec = race.phase === 'racing'
+        ? getLiveDeltaSeconds(lapDeltaRef.current, playerState.progress ?? 0, playerState.lapTime ?? 0)
+        : null;
       if (mode === 'mp_host' && mpSession?.broadcastRaceSnapshot) {
         mpSession.broadcastRaceSnapshot(race, drainedEvents);
       }
-      onHudUpdateRef.current?.(buildHudSnapshot(race, drainedEvents, lastInputSnapshotRef.current));
+      onHudUpdateRef.current?.(buildHudSnapshot(race, drainedEvents, lastInputSnapshotRef.current, {
+        liveDeltaSec,
+        perf: perfRef.current,
+      }));
       if (mode === 'tutorial' && tutorialRef?.current) {
         onTutorialUpdateRef.current?.({ ...tutorialRef.current });
       }
@@ -1127,11 +1272,19 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
   pitActionCounter = 0,
   inputRef,
   onHudUpdate,
+  onPassByWhoosh = null,
 }) {
   const resolvedStartCompound = startingCompound ?? compound ?? 'soft';
   const effectiveDpr = settings?.resolutionScale ? settings.resolutionScale : [1, 1.5];
   const effectiveShadows = settings?.shadows !== undefined ? Boolean(settings.shadows) : true;
   const effectiveAA = settings?.antialias !== undefined ? Boolean(settings.antialias) : true;
+  const [contextLost, setContextLost] = useState(false);
+  const contextCleanupRef = useRef(null);
+
+  useEffect(() => () => {
+    contextCleanupRef.current?.();
+    contextCleanupRef.current = null;
+  }, []);
 
   const mouseLookRef = useRef({
     mouseActive: false,
@@ -1205,6 +1358,28 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
         gl={{ antialias: effectiveAA, powerPreference: 'high-performance' }}
         camera={{ fov: settings?.cameraFov ?? 48, near: 0.08, far: 6500 }}
         style={{ width: '100%', height: '100%', display: 'block' }}
+        onCreated={({ gl, scene, camera }) => {
+          contextCleanupRef.current?.();
+          const dom = gl.domElement;
+          const handleContextLost = (e) => {
+            e.preventDefault();
+            setContextLost(true);
+          };
+          const handleContextRestored = () => {
+            setContextLost(false);
+          };
+          dom.addEventListener('webglcontextlost', handleContextLost, false);
+          dom.addEventListener('webglcontextrestored', handleContextRestored, false);
+          contextCleanupRef.current = () => {
+            dom.removeEventListener('webglcontextlost', handleContextLost, false);
+            dom.removeEventListener('webglcontextrestored', handleContextRestored, false);
+          };
+          try {
+            gl.compile(scene, camera);
+          } catch {
+            // Safe shader warmup failure ignored
+          }
+        }}
       >
         <SilverstoneSimulation
           teamId={teamId}
@@ -1236,8 +1411,31 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
           inputRef={inputRef}
           mouseLookRef={mouseLookRef}
           onHudUpdate={onHudUpdate}
+          onPassByWhoosh={onPassByWhoosh}
         />
       </Canvas>
+      {contextLost && (
+        <div
+          role="status"
+          data-testid="webgl-context-recovery"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: 50,
+            background: 'rgba(18, 23, 30, 0.92)',
+            color: '#f8fafc',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+            fontSize: '15px',
+            fontWeight: 700,
+            letterSpacing: '0.06em',
+          }}
+        >
+          Restoring 3D track...
+        </div>
+      )}
     </div>
   );
 });

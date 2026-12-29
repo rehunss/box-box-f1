@@ -276,3 +276,45 @@ export function interpolateSnapshots(prevSnap, nextSnap, alpha = 1) {
     cars,
   };
 }
+
+const MAX_EXTRAPOLATION_SEC = 0.22;
+
+/**
+ * Performs bounded finite-safe dead-reckoning extrapolation on a decoded snapshot.
+ */
+export function extrapolateSnapshot(snap, dtSec = 0) {
+  if (!snap || typeof snap !== 'object' || !Array.isArray(snap.cars)) return null;
+
+  const dt = Number.isFinite(dtSec) ? Math.max(0, Math.min(MAX_EXTRAPOLATION_SEC, dtSec)) : 0;
+  const cars = snap.cars.map((car) => {
+    const baseX = Number.isFinite(car.x) ? car.x : 0;
+    const baseZ = Number.isFinite(car.z) ? car.z : 0;
+    const heading = Number.isFinite(car.heading) ? wrapAngle(car.heading) : 0;
+    const speed = Number.isFinite(car.speed) ? car.speed : 0;
+    const baseWheelRad = Number.isFinite(car.wheelRad) ? car.wheelRad : 0;
+
+    return {
+      ...car,
+      x: dt > 0 ? baseX + Math.sin(heading) * speed * dt : baseX,
+      z: dt > 0 ? baseZ + Math.cos(heading) * speed * dt : baseZ,
+      heading,
+      speed,
+      wheelRad: dt > 0 ? baseWheelRad + speed * dt * 2.8 : baseWheelRad,
+      cornerResults: Array.isArray(car.cornerResults)
+        ? [...car.cornerResults]
+        : ['pending', 'pending', 'pending', 'pending'],
+    };
+  });
+
+  const baseServerTime = Number.isFinite(snap.serverTime) ? snap.serverTime : 0;
+  const baseRaceTime = Number.isFinite(snap.raceTime) ? snap.raceTime : 0;
+  const isRacing = snap.phase === 'racing';
+
+  return {
+    ...snap,
+    serverTime: baseServerTime + dt,
+    raceTime: isRacing ? baseRaceTime + dt : baseRaceTime,
+    fastestLap: snap.fastestLap ? { ...snap.fastestLap } : null,
+    cars,
+  };
+}

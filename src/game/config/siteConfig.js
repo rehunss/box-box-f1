@@ -22,6 +22,25 @@ export function sanitizeHttpUrl(raw) {
   }
 }
 
+export function sanitizeRelayUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') {
+      parsed.protocol = 'wss:';
+    } else if (parsed.protocol !== 'wss:' && parsed.protocol !== 'ws:') {
+      return '';
+    }
+    return parsed.href.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+const DEFAULT_RELAY_URL = 'wss://box-box-relay.mraihanr0511.workers.dev';
+
 export function normalizeAdsMode(raw) {
   if (typeof raw !== 'string') return 'off';
   const normalized = raw.trim().toLowerCase();
@@ -64,6 +83,7 @@ export function createSiteConfig(env = {}) {
     : './';
 
   const turnIceServers = parseTurnIceServers(src);
+  const relayUrl = sanitizeRelayUrl(src.VITE_MP_RELAY_URL) || DEFAULT_RELAY_URL;
 
   const feedbackEndpoint = sanitizeHttpUrl(src.VITE_FEEDBACK_ENDPOINT);
   const feedbackUrl = sanitizeHttpUrl(src.VITE_FEEDBACK_URL);
@@ -97,6 +117,7 @@ export function createSiteConfig(env = {}) {
     },
     multiplayer: {
       turnIceServers,
+      relayUrl,
     },
     feedback: {
       endpoint: feedbackEndpoint,

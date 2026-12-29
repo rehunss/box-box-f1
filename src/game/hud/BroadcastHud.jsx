@@ -57,11 +57,27 @@ export function BroadcastHud({
   onSkipToPodium,
   onTouchInput,
   onVirtualAction,
+  onToggleAutoGas,
   onTutorialSkip,
   onTutorialNext,
   onTutorialGraduate,
 }) {
   const vp = useViewport();
+  const [prefersReducedMotion, setPrefersReducedMotion] = React.useState(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return Boolean(window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  });
+  React.useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onChange = (e) => setPrefersReducedMotion(Boolean(e.matches));
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+    return () => {
+      if (mq.removeEventListener) mq.removeEventListener('change', onChange);
+      else if (mq.removeListener) mq.removeListener(onChange);
+    };
+  }, []);
   const palette = getTeamPalette(teamId);
   const standings = Array.isArray(hud?.standings) ? hud.standings : [];
   const racePhase = hud?.racePhase ?? 'racing';
@@ -80,6 +96,19 @@ export function BroadcastHud({
   const speedUnit = settings?.speedUnit === 'mph' ? 'mph' : 'kmh';
   const radioPortraitMode = settings?.radioPortraitMode || '3d_lite';
   const isCompact = vp.isCompact || vp.isPortrait;
+
+  const speedKmh = hud?.speedKmh ?? 0;
+  const ersDeploying = hud?.ersMode === 'deploy';
+  const speedVignetteAlpha = prefersReducedMotion || paused
+    ? 0
+    : Math.min(
+        0.58,
+        Math.max(
+          speedKmh > 285 ? ((speedKmh - 285) / 65) * 0.42 : 0,
+          ersDeploying ? 0.24 : 0,
+        ),
+      );
+  const perf = hud?.perf;
 
   if (racePhase === 'finished') {
     return null;
@@ -115,6 +144,47 @@ export function BroadcastHud({
           100% { transform: translateX(-50%) scale(1); opacity: 1; }
         }
       `}</style>
+
+      {/* Dynamic Speed-Tunnel Vignette (skipped when prefers-reduced-motion) */}
+      {speedVignetteAlpha > 0.01 && (
+        <div
+          aria-hidden="true"
+          data-testid="speed-tunnel-vignette"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            pointerEvents: 'none',
+            zIndex: 19,
+            background: `radial-gradient(ellipse at center, rgba(10,14,20,0) 52%, rgba(10,14,20,${speedVignetteAlpha.toFixed(3)}) 100%)`,
+            transition: 'background 90ms linear',
+          }}
+        />
+      )}
+
+      {/* Optional FPS / Frame-Time Perf Overlay Pill */}
+      {settings?.showPerfOverlay && perf && (
+        <div
+          data-testid="perf-overlay-pill"
+          style={{
+            position: 'fixed',
+            top: `calc(${isCompact ? 48 : 54}px + env(safe-area-inset-top, 0px))`,
+            right: `calc(${isCompact ? 10 : 18}px + env(safe-area-inset-right, 0px))`,
+            zIndex: 31,
+            pointerEvents: 'none',
+            ...cardStyle,
+            background: 'rgba(18, 23, 30, 0.88)',
+            color: '#cbd5e1',
+            padding: '2.5px 9px',
+            fontSize: '10px',
+            fontWeight: 900,
+            letterSpacing: '0.06em',
+          }}
+        >
+          <span style={{ ...unskewStyle, display: 'inline-block' }}>
+            {Math.round(perf.fps ?? 0)} FPS · {Number(perf.emaMs ?? 0).toFixed(1)}ms · {Number(perf.dpr ?? 1).toFixed(2)}x
+          </span>
+        </div>
+      )}
 
       {/* Subtle Rearview Indicator Pill when Look Back is held */}
       {hud?.lookBack && racePhase !== 'finished' && !paused && (
@@ -276,6 +346,8 @@ export function BroadcastHud({
           ersActive={hud?.ersMode === 'deploy'}
           pitRequested={Boolean(pitState?.pitRequested)}
           limiterOn={Boolean(pitState?.limiterOn)}
+          autoGas={settings?.touchAutoGas !== false}
+          onToggleAutoGas={onToggleAutoGas}
           onTouchInput={onTouchInput}
           onVirtualAction={onVirtualAction}
         />

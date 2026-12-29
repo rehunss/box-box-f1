@@ -1,8 +1,9 @@
-import React, { useLayoutEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { CanvasTexture, Color, DoubleSide, Object3D, SRGBColorSpace } from 'three';
 import { DriverV2 } from '../../borrowed/characters/DriverV2.jsx';
 import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
+import { disposeObject3D } from './disposeUtils.js';
 
 const CONFETTI_COUNT = 160;
 const CONFETTI_COLORS = ['#f5c842', '#ff3b30', '#38bdf8', '#22e568', '#f072b6', '#ffffff', '#ff8c1a'];
@@ -116,10 +117,15 @@ function ConfettiShower() {
 }
 
 function PodiumWorld({ topThree = [] }) {
+  const rootRef = useRef(null);
   const flagRef = useRef(null);
   const p1BounceRef = useRef(null);
   const p2BounceRef = useRef(null);
   const p3BounceRef = useRef(null);
+
+  useEffect(() => () => {
+    disposeObject3D(rootRef.current);
+  }, []);
 
   const p1 = topThree[0] ?? { position: 1, teamId: 'ferrari', code: 'LEC' };
   const p2 = topThree[1] ?? { position: 2, teamId: 'mclaren', code: 'NOR' };
@@ -153,7 +159,7 @@ function PodiumWorld({ topThree = [] }) {
   });
 
   return (
-    <group name="silverstone-podium-celebration">
+    <group ref={rootRef} name="silverstone-podium-celebration">
       {/* Stadium twilight stage floor */}
       <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <circleGeometry args={[18, 48]} />
