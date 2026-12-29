@@ -99,7 +99,16 @@ export function createCameraRigState() {
     lookAt: new Vector3(),
     fov: 48,
     rumblePhase: 0,
+    trauma: 0,
+    traumaPhase: 0,
+    lastImpactSeq: 0,
+    wasWallScraping: false,
   };
+}
+
+export function addCameraTrauma(rigState, amount = 0.45) {
+  if (!rigState || !Number.isFinite(amount)) return;
+  rigState.trauma = clamp((rigState.trauma ?? 0) + Math.max(0, amount), 0, 1);
 }
 
 export function snapCameraRig(rigState) {
@@ -347,7 +356,8 @@ export function updateArcadeCamera(camera, mode, carState, dt, rigState, baseFov
 
     const ersFovBoost = carState.ersMode === 'deploy' ? 4.5 : 0;
     const aeroFovBoost = (carState.activeAero ?? 0) > 0.5 ? 2.5 : 0;
-    targetFov = safeBaseFov + speedNorm * 12 + ersFovBoost + aeroFovBoost;
+    const slipFovBoost = clamp(carState.slipstream ?? 0, 0, 1) * 2.2;
+    targetFov = safeBaseFov + speedNorm * 12 + ersFovBoost + aeroFovBoost + slipFovBoost;
     rumbleScale = 1.0;
 
     if (shouldSnap) {
@@ -414,6 +424,29 @@ export function updateArcadeCamera(camera, mode, carState, dt, rigState, baseFov
   }
 
   computeRumble(_rumble, carState, clampedDt, rigState, rumbleScale);
+
+  // Quadratic impact camera trauma (shake = trauma^2) on crashes & sudden wall hits
+  const impactEvt = carState.damage?.lastImpactEvent;
+  if (impactEvt && Number.isFinite(impactEvt.seq) && impactEvt.seq > (rigState.lastImpactSeq ?? 0)) {
+    rigState.lastImpactSeq = impactEvt.seq;
+    const sev = clamp(impactEvt.severity ?? 0.5, 0.15, 1.0);
+    addCameraTrauma(rigState, 0.35 + sev * 0.55);
+  }
+  const scrapingNow = Boolean(carState.wallScraping);
+  if (scrapingNow && !rigState.wasWallScraping && Math.abs(carState.speed ?? 0) > 16) {
+    addCameraTrauma(rigState, 0.28);
+  }
+  rigState.wasWallScraping = scrapingNow;
+
+  if ((rigState.trauma ?? 0) > 0.001) {
+    rigState.trauma = Math.max(0, rigState.trauma - clampedDt * 2.6);
+    rigState.traumaPhase = (rigState.traumaPhase ?? 0) + clampedDt * 58;
+    const shake = rigState.trauma * rigState.trauma * (isOnboard ? 0.45 : 1.0);
+    const tp = rigState.traumaPhase;
+    _rumble.x += Math.sin(tp * 1.91) * 0.22 * shake;
+    _rumble.y += (Math.sin(tp * 2.73) * 0.7 + Math.cos(tp * 3.41) * 0.3) * 0.18 * shake;
+    _rumble.z += Math.cos(tp * 1.47) * 0.12 * shake;
+  }
 
   camera.up.copy(_up);
   camera.position.copy(_renderPos).add(_rumble);

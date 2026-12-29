@@ -19,6 +19,7 @@ function createNoopEngine(initialMuted = false, initialVolumes = {}) {
     playStartBeep() {},
     playWheelGun() {},
     playImpact() {},
+    playGearShift() {},
     playRadioSquelch() {},
     setMuted(next) {
       muted = Boolean(next);
@@ -99,6 +100,8 @@ export function createSoundEngine({
   let surfaceSource = null;
   let surfaceFilter = null;
   let surfaceGain = null;
+  let lastGear = 1;
+  let lastShiftAt = -1;
   let disposed = false;
 
   function applyBusGains() {
@@ -223,6 +226,7 @@ export function createSoundEngine({
   function updateTelemetry({
     rpm = 0.18,
     speedKmh = 0,
+    gear = 1,
     throttle = 0,
     surface = 'asphalt',
     wallScraping = false,
@@ -240,6 +244,13 @@ export function createSoundEngine({
       surfaceGain.gain.setTargetAtTime(0, now, 0.05);
       return;
     }
+
+    const safeGear = Number.isFinite(gear) ? Math.max(1, Math.min(8, Math.round(gear))) : lastGear;
+    if (safeGear !== lastGear && speedKmh > 25 && now - lastShiftAt > 0.12) {
+      playGearShift(safeGear > lastGear ? 'up' : 'down');
+      lastShiftAt = now;
+    }
+    lastGear = safeGear;
 
     const clampedRpm = Math.max(0.14, Math.min(1.05, Number.isFinite(rpm) ? rpm : 0.18));
     const speedFactor = Math.max(0, Math.min(1, Math.abs(speedKmh) / 340));
@@ -437,6 +448,45 @@ export function createSoundEngine({
     }
   }
 
+  function playGearShift(direction = 'up') {
+    if (disposed || muted || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    const isUp = direction !== 'down';
+
+    // Seamless F1 ignition cut on upshift, or throttle rev-match blip on downshift
+    if (engineGain) {
+      const curGain = Math.max(0.03, engineGain.gain.value || 0.08);
+      if (isUp) {
+        engineGain.gain.cancelScheduledValues(now);
+        engineGain.gain.setValueAtTime(curGain * 0.28, now);
+        engineGain.gain.linearRampToValueAtTime(curGain, now + 0.055);
+      } else if (oscMain) {
+        const curFreq = Math.max(85, oscMain.frequency.value || 180);
+        oscMain.frequency.cancelScheduledValues(now);
+        oscMain.frequency.setValueAtTime(curFreq * 1.15, now);
+        oscMain.frequency.exponentialRampToValueAtTime(curFreq, now + 0.085);
+      }
+    }
+
+    // Subtle exhaust pop / bark on the SFX bus
+    if (noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(isUp ? 420 : 280, now);
+      filt.Q.value = isUp ? 3.0 : 2.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(isUp ? 0.08 : 0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (isUp ? 0.055 : 0.095));
+      src.connect(filt);
+      filt.connect(g);
+      g.connect(sfxBus);
+      src.start(now);
+      src.stop(now + 0.11);
+    }
+  }
+
   function setMuted(next) {
     muted = Boolean(next);
     applyMasterGain();
@@ -495,6 +545,7 @@ export function createSoundEngine({
     playStartBeep,
     playWheelGun,
     playImpact,
+    playGearShift,
     playRadioSquelch,
     setMuted,
     isMuted,

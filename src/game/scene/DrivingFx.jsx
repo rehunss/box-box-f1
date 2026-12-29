@@ -3,6 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import { Color, Object3D } from 'three';
 
 const POOL_SIZE = 96;
+const SKID_POOL_SIZE = 160;
+const SKID_STEP_DIST_SQ = 0.72 * 0.72;
 
 function fromCarLocal(out, s, lx, ly, lz) {
   const sinH = Math.sin(s.heading);
@@ -40,6 +42,7 @@ function createPool() {
 
 export function DrivingFx({ stateRef }) {
   const meshRef = useRef(null);
+  const skidMeshRef = useRef(null);
   const ersGroupRef = useRef(null);
   const slipGroupRef = useRef(null);
   const ersCoreRef = useRef(null);
@@ -49,6 +52,10 @@ export function DrivingFx({ stateRef }) {
   const state = useMemo(() => ({
     pool: createPool(),
     cursor: 0,
+    skidCursor: 0,
+    lastSkidX: 0,
+    lastSkidZ: 0,
+    hasLastSkid: false,
     sparkAcc: 0,
     surfaceAcc: 0,
     smokeAcc: 0,
@@ -111,6 +118,14 @@ export function DrivingFx({ stateRef }) {
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+    const skidMesh = skidMeshRef.current;
+    if (skidMesh) {
+      for (let i = 0; i < SKID_POOL_SIZE; i += 1) {
+        skidMesh.setMatrixAt(i, dummy.matrix);
+      }
+      skidMesh.instanceMatrix.needsUpdate = true;
+    }
   }, [state]);
 
   useFrame(({ clock }, delta) => {
@@ -457,6 +472,42 @@ export function DrivingFx({ stateRef }) {
         slipGroup.scale.set(1, 1, pulse);
       }
     }
+
+    // 7. Zero-allocation instanced rubber skid marks on heavy lockups or drifts
+    const skidMesh = skidMeshRef.current;
+    if (skidMesh) {
+      const onPaved = s.surface === 'asphalt' || s.surface === 'kerb' || s.surface === 'runoff';
+      const slipMag = Math.abs(s.slipAngle ?? 0);
+      const hardBrake = (s.brake ?? 0) > 0.65 && absSpeed > 18;
+      const drifting = slipMag > 0.16 && absSpeed > 16;
+      if (onPaved && (hardBrake || drifting)) {
+        const rx = s.renderX ?? s.x;
+        const rz = s.renderZ ?? s.z;
+        const dx = rx - state.lastSkidX;
+        const dz = rz - state.lastSkidZ;
+        if (!state.hasLastSkid || dx * dx + dz * dz >= SKID_STEP_DIST_SQ) {
+          state.lastSkidX = rx;
+          state.lastSkidZ = rz;
+          state.hasLastSkid = true;
+          const rH = s.renderHeading ?? s.heading;
+          const stripLen = Math.min(1.6, 0.85 + absSpeed * 0.01);
+          const stripWidth = hardBrake ? 0.36 : 0.30;
+          const sides = [-0.76, 0.76];
+          for (let i = 0; i < 2; i += 1) {
+            fromCarLocal(state.tmpPos, s, sides[i], 0.028, -1.55);
+            dummy.position.set(state.tmpPos.x, state.tmpPos.y, state.tmpPos.z);
+            dummy.rotation.set(-Math.PI / 2, 0, -rH);
+            dummy.scale.set(stripWidth, stripLen, 1);
+            dummy.updateMatrix();
+            skidMesh.setMatrixAt(state.skidCursor, dummy.matrix);
+            state.skidCursor = (state.skidCursor + 1) % SKID_POOL_SIZE;
+          }
+          skidMesh.instanceMatrix.needsUpdate = true;
+        }
+      } else {
+        state.hasLastSkid = false;
+      }
+    }
   });
 
   return (
@@ -464,6 +515,18 @@ export function DrivingFx({ stateRef }) {
       <instancedMesh ref={meshRef} args={[undefined, undefined, POOL_SIZE]} frustumCulled={false}>
         <icosahedronGeometry args={[1, 0]} />
         <meshBasicMaterial color="#ffffff" toneMapped={false} />
+      </instancedMesh>
+
+      <instancedMesh ref={skidMeshRef} args={[undefined, undefined, SKID_POOL_SIZE]} frustumCulled={false}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial
+          color="#11151b"
+          transparent
+          opacity={0.42}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-1}
+        />
       </instancedMesh>
 
       <group ref={ersGroupRef} visible={false} name="ers-deploy-streaks">

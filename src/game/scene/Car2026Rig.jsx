@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { CircleGeometry, MeshBasicMaterial } from 'three';
 import { applyCar2026Livery, createCar2026, setCar2026Motion } from '../../borrowed/vehicle/model2026.js';
+import { disposeObject3D } from './disposeUtils.js';
 
 const OLED_UPDATE_INTERVAL = 1 / 15; // ~15 Hz max OLED redraw rate
 const FLY_OFF_DURATION = 1.3;
@@ -268,6 +269,11 @@ export const Car2026Rig = React.memo(function Car2026Rig({
     }
     return built;
   }, []);
+
+  // Prevent WebGL VRAM leaks when 22 car rigs unmount on race exit / restart
+  useEffect(() => () => {
+    disposeObject3D(car);
+  }, [car]);
 
   const damageParts = useMemo(() => {
     const sidepodParts = [];
