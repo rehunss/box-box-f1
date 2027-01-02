@@ -25,11 +25,24 @@ function isValidTrace(trace) {
   return true;
 }
 
-function loadPersistedBest() {
+function getNamespacedKey(trackId = 'silverstone', physicsMode = 'arcade') {
+  const safeTrack = trackId || 'silverstone';
+  const safeMode = physicsMode || 'arcade';
+  return `${LAP_DELTA_STORAGE_KEY}:${safeTrack}:${safeMode}`;
+}
+
+function isLegacyDefaultPair(trackId, physicsMode) {
+  return (trackId || 'silverstone') === 'silverstone' && (physicsMode || 'arcade') === 'arcade';
+}
+
+function loadPersistedBest(trackId = 'silverstone', physicsMode = 'arcade') {
   const storage = getSafeStorage();
   if (!storage) return { bestLapTime: null, bestTrace: null };
   try {
-    const raw = storage.getItem(LAP_DELTA_STORAGE_KEY);
+    let raw = storage.getItem(getNamespacedKey(trackId, physicsMode));
+    if (!raw && isLegacyDefaultPair(trackId, physicsMode)) {
+      raw = storage.getItem(LAP_DELTA_STORAGE_KEY);
+    }
     if (!raw) return { bestLapTime: null, bestTrace: null };
     const parsed = JSON.parse(raw);
     if (
@@ -49,33 +62,72 @@ function loadPersistedBest() {
   return { bestLapTime: null, bestTrace: null };
 }
 
-function savePersistedBest(bestLapTime, bestTrace) {
+function savePersistedBest(bestLapTime, bestTrace, trackId = 'silverstone', physicsMode = 'arcade') {
   const storage = getSafeStorage();
   if (!storage) return;
+  const serialized = JSON.stringify({
+    version: 1,
+    bestLapTime: Math.round(bestLapTime * 1000) / 1000,
+    bestTrace,
+  });
   try {
-    storage.setItem(
-      LAP_DELTA_STORAGE_KEY,
-      JSON.stringify({
-        version: 1,
-        bestLapTime: Math.round(bestLapTime * 1000) / 1000,
-        bestTrace,
-      }),
-    );
+    storage.setItem(getNamespacedKey(trackId, physicsMode), serialized);
+    if (isLegacyDefaultPair(trackId, physicsMode)) {
+      storage.setItem(LAP_DELTA_STORAGE_KEY, serialized);
+    }
   } catch {
     // Ignore quota or storage errors.
   }
+}
+
+export function clearAllLapDeltaTraces() {
+  const storage = getSafeStorage();
+  if (!storage) return 0;
+  const prefix = `${LAP_DELTA_STORAGE_KEY}:`;
+  const keysToRemove = [];
+  try {
+    if (typeof storage.key === 'function' && Number.isFinite(storage.length)) {
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (typeof key === 'string' && (key === LAP_DELTA_STORAGE_KEY || key.startsWith(prefix))) {
+          keysToRemove.push(key);
+        }
+      }
+    } else {
+      const keys = Object.keys(storage);
+      for (let i = 0; i < keys.length; i += 1) {
+        if (keys[i] === LAP_DELTA_STORAGE_KEY || keys[i].startsWith(prefix)) {
+          keysToRemove.push(keys[i]);
+        }
+      }
+    }
+    for (let i = 0; i < keysToRemove.length; i += 1) {
+      storage.removeItem(keysToRemove[i]);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+  return keysToRemove.length;
 }
 
 function createEmptyCurrentTrace() {
   return new Array(LAP_DELTA_BINS).fill(null);
 }
 
-export function createLapDeltaTracker({ loadPersisted = true } = {}) {
+export function createLapDeltaTracker({
+  trackId = 'silverstone',
+  physicsMode = 'arcade',
+  loadPersisted = true,
+} = {}) {
+  const safeTrack = trackId || 'silverstone';
+  const safeMode = physicsMode || 'arcade';
   const persisted = loadPersisted
-    ? loadPersistedBest()
+    ? loadPersistedBest(safeTrack, safeMode)
     : { bestLapTime: null, bestTrace: null };
 
   return {
+    trackId: safeTrack,
+    physicsMode: safeMode,
     bestLapTime: persisted.bestLapTime,
     bestTrace: persisted.bestTrace,
     currentTrace: createEmptyCurrentTrace(),
@@ -200,7 +252,12 @@ export function commitCompletedLap(tracker, lapTime, isValid = true) {
 
     tracker.bestLapTime = lapTime;
     tracker.bestTrace = finalized;
-    savePersistedBest(tracker.bestLapTime, tracker.bestTrace);
+    savePersistedBest(
+      tracker.bestLapTime,
+      tracker.bestTrace,
+      tracker.trackId || 'silverstone',
+      tracker.physicsMode || 'arcade',
+    );
     resetCurrentLapTrace(tracker);
     return true;
   }

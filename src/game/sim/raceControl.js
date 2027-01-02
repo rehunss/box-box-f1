@@ -4,6 +4,7 @@ import {
   FIXED_DT,
   createInitialCarState,
   interpolateCarPose,
+  setCarCompound,
   stepArcadeCar,
 } from './arcadePhysics.js';
 import { buildRaceGridRoster } from './roster.js';
@@ -14,7 +15,8 @@ import {
   triggerPitWheelAction,
   stepCarPitStop,
 } from './pitStop.js';
-import { applyImpactDamage } from './damageModel.js';
+import { createDamageState, applyImpactDamage } from './damageModel.js';
+import { createTrackLimitsState } from './trackLimits.js';
 
 export const DEFAULT_TOTAL_LAPS = 5;
 export const START_GANTRY_DISTANCE = 184;
@@ -134,6 +136,58 @@ function placeCarOnGridSlot(carState, track, gridPosition) {
   // Grid slots P15..P22 sit behind the start/finish line (distance < 0);
   // start them on lap 0 so totalProgress stays strictly ordered P1 > ... > P22!
   carState.lap = distance < 0 ? 0 : 1;
+  return carState;
+}
+
+export function placeCarForTimeTrialRollingStart(carState, track = SILVERSTONE_TRACK) {
+  const progress = 0.945;
+  const speed = 62;
+  const pose = track.getStartPose(progress, 0);
+  const proj = track.projectPoint(pose.x, pose.z, -1);
+
+  carState.x = pose.x;
+  carState.y = 0;
+  carState.z = pose.z;
+  carState.heading = pose.heading;
+  carState.prevX = pose.x;
+  carState.prevZ = pose.z;
+  carState.prevHeading = pose.heading;
+  carState.prevPitch = 0;
+  carState.prevRoll = 0;
+  carState.renderX = pose.x;
+  carState.renderZ = pose.z;
+  carState.renderHeading = pose.heading;
+  carState.renderPitch = 0;
+  carState.renderRoll = 0;
+  carState.speed = speed;
+  carState.vx = Math.sin(pose.heading) * speed;
+  carState.vz = Math.cos(pose.heading) * speed;
+  carState.steerAngle = 0;
+  carState.gear = 6;
+  carState.rpm = 0.78;
+  carState.activeAero = 0;
+  carState.ers = 1.0;
+  carState.ersMode = 'idle';
+  carState.lateralOffset = proj.lateralOffset;
+  carState.progress = proj.progress;
+  carState.trackIndex = proj.index;
+  carState.surface = proj.surface || 'asphalt';
+  carState.cornerName = proj.cornerName || 'Hamilton Straight';
+  carState.inAeroZone = Boolean(proj.inAeroZone);
+  carState.inPit = false;
+  carState.pitPhase = 'none';
+  carState.pitJackLift = 0;
+  carState.wallScraping = false;
+  carState.slipAngle = 0;
+  carState.lateralG = 0;
+  carState.longG = 0;
+  carState.pitch = 0;
+  carState.roll = 0;
+  carState.brakeHeat = 0;
+  carState.lap = 0;
+  carState.lapTime = 0;
+  carState.currentLapValid = true;
+  carState.pitStopsCompleted = 0;
   return carState;
 }
 
@@ -615,84 +669,142 @@ export function createRaceState({
   seed = 42,
   humanSlots = null,
   fillWithAi = true,
+  mode = 'race',
 } = {}) {
-  const roster = buildRaceGridRoster(playerTeamId, playerGridPosition, playerDriverSlot);
+  const isTimeTrial = mode === 'time_trial';
+  const resolvedMode = isTimeTrial ? 'time_trial' : (mode || 'race');
+  const resolvedTotalLaps = isTimeTrial ? 999 : Math.max(1, Math.round(totalLaps));
+  const roster = buildRaceGridRoster(
+    playerTeamId,
+    isTimeTrial ? 1 : playerGridPosition,
+    playerDriverSlot,
+  );
   const cars = [];
   let playerIndex = 0;
 
-  const humanByTeamSlot = new Map();
-  if (Array.isArray(humanSlots) && humanSlots.length > 0) {
-    for (let h = 0; h < humanSlots.length; h += 1) {
-      const hs = humanSlots[h];
-      if (!hs) continue;
-      humanByTeamSlot.set(`${hs.teamId}:${hs.driverSlot === 2 ? 2 : 1}`, hs);
-    }
-  }
-
-  const pitWindowSpan = Math.max(1, Math.max(1, Math.round(totalLaps)) - 2);
-  for (let i = 0; i < roster.length; i += 1) {
-    const entry = roster[i];
-    const matchedHuman = humanByTeamSlot.get(`${entry.teamId}:${entry.carSlot}`) || null;
-    if (!fillWithAi && !matchedHuman && !entry.isPlayer) continue;
-
-    const isHuman = Boolean(matchedHuman) || entry.isPlayer;
-    const isPlayer = matchedHuman ? Boolean(matchedHuman.isLocal) : entry.isPlayer;
-    const compound = matchedHuman?.compound || (entry.isPlayer ? playerCompound : entry.preferredCompound);
-    const defaultNextCompound = compound === 'soft' ? 'medium' : 'soft';
-    const gridPos = Number.isInteger(matchedHuman?.gridPosition)
-      ? matchedHuman.gridPosition
-      : entry.gridPosition;
-
+  if (isTimeTrial) {
+    const entry = roster.find((r) => r.isPlayer) || roster[0];
+    const defaultNextCompound = playerCompound === 'soft' ? 'medium' : 'soft';
     const state = createInitialCarState(track, {
       team: entry.teamId,
-      progress: 0.015,
-      compound,
-      aeroAuto: isHuman ? aeroAuto : true,
+      progress: 0.945,
+      compound: playerCompound,
+      aeroAuto,
     });
-    placeCarOnGridSlot(state, track, gridPos);
+    setCarCompound(state, playerCompound, { freshFromBlankets: true });
+    state.ers = 1.0;
+    placeCarForTimeTrialRollingStart(state, track);
 
-    const carWrapper = {
-      id: matchedHuman?.id || entry.id,
-      isPlayer,
-      isHuman,
-      peerId: matchedHuman?.peerId || null,
+    const pitState = createCarPitState(defaultNextCompound);
+    pitState.pitStopsCompleted = 0;
+
+    cars.push({
+      id: entry.id,
+      isPlayer: true,
+      isHuman: true,
+      peerId: null,
       teamId: entry.teamId,
       code: entry.code,
-      driverName: matchedHuman?.name || entry.driverName,
+      driverName: entry.driverName,
       number: entry.number,
       carSlot: entry.carSlot,
       tCamColor: entry.tCamColor,
-      gridPosition: gridPos,
+      gridPosition: 1,
       state,
-      pitState: createCarPitState(defaultNextCompound),
-      mandatoryPitLap: isHuman ? null : 2 + (i % pitWindowSpan),
+      pitState,
+      mandatoryPitLap: null,
       missedMandatoryPit: false,
-      ai: isHuman ? null : createAiController(entry, i),
+      ai: null,
       totalProgress: (state.lap - 1) + state.progress,
-      sector: state.lap < 1 ? 1 : computeSector(state.progress),
+      sector: 1,
       sectorStartTime: 0,
       personalBestSectors: [null, null, null],
       sectors: createEmptySectors(),
       sectorsPendingReset: false,
-      prevPosition: entry.gridPosition,
+      prevPosition: 1,
       positionDelta: 0,
       deltaTimer: 0,
       finished: false,
       finishTime: null,
       jumpStartPenaltyApplied: false,
-    };
-    if (entry.isPlayer) playerIndex = i;
-    cars.push(carWrapper);
+    });
+    playerIndex = 0;
+  } else {
+    const humanByTeamSlot = new Map();
+    if (Array.isArray(humanSlots) && humanSlots.length > 0) {
+      for (let h = 0; h < humanSlots.length; h += 1) {
+        const hs = humanSlots[h];
+        if (!hs) continue;
+        humanByTeamSlot.set(`${hs.teamId}:${hs.driverSlot === 2 ? 2 : 1}`, hs);
+      }
+    }
+
+    const pitWindowSpan = Math.max(1, resolvedTotalLaps - 2);
+    for (let i = 0; i < roster.length; i += 1) {
+      const entry = roster[i];
+      const matchedHuman = humanByTeamSlot.get(`${entry.teamId}:${entry.carSlot}`) || null;
+      if (!fillWithAi && !matchedHuman && !entry.isPlayer) continue;
+
+      const isHuman = Boolean(matchedHuman) || entry.isPlayer;
+      const isPlayer = matchedHuman ? Boolean(matchedHuman.isLocal) : entry.isPlayer;
+      const compound = matchedHuman?.compound || (entry.isPlayer ? playerCompound : entry.preferredCompound);
+      const defaultNextCompound = compound === 'soft' ? 'medium' : 'soft';
+      const gridPos = Number.isInteger(matchedHuman?.gridPosition)
+        ? matchedHuman.gridPosition
+        : entry.gridPosition;
+
+      const state = createInitialCarState(track, {
+        team: entry.teamId,
+        progress: 0.015,
+        compound,
+        aeroAuto: isHuman ? aeroAuto : true,
+      });
+      placeCarOnGridSlot(state, track, gridPos);
+
+      const carWrapper = {
+        id: matchedHuman?.id || entry.id,
+        isPlayer,
+        isHuman,
+        peerId: matchedHuman?.peerId || null,
+        teamId: entry.teamId,
+        code: entry.code,
+        driverName: matchedHuman?.name || entry.driverName,
+        number: entry.number,
+        carSlot: entry.carSlot,
+        tCamColor: entry.tCamColor,
+        gridPosition: gridPos,
+        state,
+        pitState: createCarPitState(defaultNextCompound),
+        mandatoryPitLap: isHuman ? null : 2 + (i % pitWindowSpan),
+        missedMandatoryPit: false,
+        ai: isHuman ? null : createAiController(entry, i),
+        totalProgress: (state.lap - 1) + state.progress,
+        sector: state.lap < 1 ? 1 : computeSector(state.progress),
+        sectorStartTime: 0,
+        personalBestSectors: [null, null, null],
+        sectors: createEmptySectors(),
+        sectorsPendingReset: false,
+        prevPosition: entry.gridPosition,
+        positionDelta: 0,
+        deltaTimer: 0,
+        finished: false,
+        finishTime: null,
+        jumpStartPenaltyApplied: false,
+      };
+      if (entry.isPlayer) playerIndex = cars.length;
+      cars.push(carWrapper);
+    }
   }
 
   const raceState = {
-    phase: 'countdown',
+    mode: resolvedMode,
+    phase: isTimeTrial ? 'racing' : 'countdown',
     lightsOn: 0,
     countdownTimer: 0,
     lightsOutHold: computeLightsOutHold(seed),
     lightsOutFlashTimer: 0,
     raceTime: 0,
-    totalLaps: Math.max(1, Math.round(totalLaps)),
+    totalLaps: resolvedTotalLaps,
     difficulty,
     physicsMode: physicsMode === 'realistic' ? 'realistic' : 'arcade',
     finishingTimer: 0,
@@ -714,17 +826,18 @@ export function createRaceState({
     playerIndex,
     standings: [],
     fastestLap: null,
-    lastPlayerPosition: cars[playerIndex]?.gridPosition || playerGridPosition,
+    lastPlayerPosition: cars[playerIndex]?.gridPosition || (isTimeTrial ? 1 : playerGridPosition),
     config: {
       playerTeamId,
       playerCompound,
       playerDriverSlot,
-      playerGridPosition,
-      totalLaps: Math.max(1, Math.round(totalLaps)),
+      playerGridPosition: isTimeTrial ? 1 : playerGridPosition,
+      totalLaps: resolvedTotalLaps,
       aeroAuto,
       difficulty,
       physicsMode: physicsMode === 'realistic' ? 'realistic' : 'arcade',
       seed,
+      mode: resolvedMode,
     },
   };
 
@@ -827,6 +940,7 @@ export function restartRace(raceState, overrides = {}) {
     difficulty: overrides.difficulty ?? cfg.difficulty ?? 'pro',
     physicsMode: overrides.physicsMode ?? cfg.physicsMode ?? 'arcade',
     seed: overrides.seed ?? (cfg.seed ?? 42) + 1,
+    mode: overrides.mode ?? cfg.mode ?? raceState?.mode ?? 'race',
   });
 
   if (raceState && typeof raceState === 'object') {
@@ -835,6 +949,33 @@ export function restartRace(raceState, overrides = {}) {
     return raceState;
   }
   return next;
+}
+
+export function resetTimeTrialLap(raceState, track = SILVERSTONE_TRACK) {
+  if (!raceState?.cars?.length) return raceState;
+  const player = raceState.cars[raceState.playerIndex] || raceState.cars[0];
+  if (!player?.state) return raceState;
+
+  const compound = player.state.compound || raceState.config?.playerCompound || 'soft';
+  setCarCompound(player.state, compound, { freshFromBlankets: true });
+  player.state.damage = createDamageState();
+  player.state.trackLimits = createTrackLimitsState();
+  placeCarForTimeTrialRollingStart(player.state, track);
+
+  const nextCompound = player.pitState?.nextCompound || (compound === 'soft' ? 'medium' : 'soft');
+  player.pitState = createCarPitState(nextCompound);
+  player.pitState.pitStopsCompleted = 0;
+
+  player.totalProgress = (player.state.lap - 1) + player.state.progress;
+  player.sector = 1;
+  player.sectorStartTime = raceState.raceTime;
+  player.sectorsPendingReset = false;
+  player.finished = false;
+  player.finishTime = null;
+
+  raceState.phase = 'racing';
+  raceState.standings = getRaceClassification(raceState);
+  return raceState;
 }
 
 export function interpolateRacePoses(raceState, alpha = 1) {
@@ -965,6 +1106,7 @@ export function stepRace(
   }
 
   const playerTotalProgress = playerEntry.totalProgress;
+  const isTimeTrial = raceState.mode === 'time_trial';
   let anyOffTrackYellow = false;
 
   for (let i = 0; i < raceState.cars.length; i += 1) {
@@ -1142,7 +1284,19 @@ export function stepRace(
       }
     }
 
+    if (isTimeTrial && carEntry.isPlayer) {
+      if (carEntry.state.lap > prevLap) {
+        carEntry.state.currentLapValid = true;
+        if (carEntry.state.trackLimits) {
+          carEntry.state.trackLimits.lapInvalid = false;
+        }
+      } else if (carEntry.state.trackLimits?.lapInvalid) {
+        carEntry.state.currentLapValid = false;
+      }
+    }
+
     if (
+      !isTimeTrial &&
       carEntry.isPlayer &&
       !raceState.mandatoryPitReminderSent &&
       carEntry.state.lap >= Math.max(2, raceState.totalLaps - 1) &&
@@ -1162,6 +1316,7 @@ export function stepRace(
     }
 
     if (
+      !isTimeTrial &&
       carEntry.isPlayer &&
       prevLap < raceState.totalLaps &&
       carEntry.state.lap === raceState.totalLaps &&
@@ -1174,7 +1329,7 @@ export function stepRace(
       );
     }
 
-    if (!carEntry.finished && carEntry.state.lap > raceState.totalLaps) {
+    if (!isTimeTrial && !carEntry.finished && carEntry.state.lap > raceState.totalLaps) {
       carEntry.finished = true;
       carEntry.finishTime = raceState.raceTime;
       if ((carEntry.pitState?.pitStopsCompleted ?? 0) < MANDATORY_PIT_STOPS && !carEntry.missedMandatoryPit) {
@@ -1304,7 +1459,7 @@ export function stepRace(
   }
 
   // Checkered flag cooldown -> official locked podium!
-  if (playerEntry.finished && raceState.phase === 'racing') {
+  if (!isTimeTrial && playerEntry.finished && raceState.phase === 'racing') {
     const anyLeadLapUnfinished = raceState.cars.some(
       (c) => !c.finished && c.totalProgress >= raceState.totalLaps - 1.0,
     );

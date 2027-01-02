@@ -14,10 +14,11 @@ import {
   unskewStyle,
 } from './hudTheme.js';
 
-export function TopLeftRaceBadge({ hud, palette, fieldSize = 22, playerPosition = 11 }) {
+export function TopLeftRaceBadge({ hud, palette, fieldSize = 22, playerPosition = 11, mode = 'race' }) {
+  const isTimeTrial = mode === 'time_trial';
   const lap = hud?.lap ?? 1;
   const totalLaps = hud?.totalLaps ?? 5;
-  const displayLap = Math.min(lap, totalLaps);
+  const displayLap = isTimeTrial ? Math.max(1, lap) : Math.min(lap, totalLaps);
   const lapTime = hud?.lapTime ?? 0;
   const bestLapTime = hud?.bestLapTime ?? null;
   const cornerName = (hud?.cornerName || 'Silverstone GP').toUpperCase();
@@ -71,12 +72,16 @@ export function TopLeftRaceBadge({ hud, palette, fieldSize = 22, playerPosition 
             <div style={{ width: '2px', height: '30px', background: 'rgba(255,255,255,0.18)' }} />
 
             <div>
-              <div style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.12em', color: '#9fb0c4' }}>
-                SILVERSTONE GP
+              <div style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.12em', color: isTimeTrial ? '#38bdf8' : '#9fb0c4' }}>
+                {isTimeTrial ? 'TIME TRIAL' : 'SILVERSTONE GP'}
               </div>
               <div style={{ fontSize: '20px', fontWeight: 900, lineHeight: 1.0 }}>
                 LAP {displayLap}
-                <span style={{ fontSize: '12px', fontWeight: 800, color: '#9fb0c4' }}>/{totalLaps}</span>
+                {isTimeTrial ? (
+                  <span style={{ fontSize: '11px', fontWeight: 900, color: '#38bdf8', marginLeft: '4px' }}>· HOTLAP</span>
+                ) : (
+                  <span style={{ fontSize: '12px', fontWeight: 800, color: '#9fb0c4' }}>/{totalLaps}</span>
+                )}
               </div>
             </div>
 
@@ -201,22 +206,24 @@ export function TopLeftRaceBadge({ hud, palette, fieldSize = 22, playerPosition 
           </span>
         </div>
 
-        <div
-          data-testid="mandatory-pit-badge"
-          style={{
-            ...cardStyle,
-            background: (pitState?.pitStopsCompleted ?? 0) >= 1 ? '#22c55e' : '#f59e0b',
-            color: INK,
-            padding: '2.5px 9px',
-            fontSize: '9.5px',
-            fontWeight: 900,
-            letterSpacing: '0.08em',
-          }}
-        >
-          <span style={{ ...unskewStyle, display: 'inline-block' }}>
-            {(pitState?.pitStopsCompleted ?? 0) >= 1 ? 'PIT: 1/1 ✓' : 'PIT: 0/1 REQ'}
-          </span>
-        </div>
+        {!isTimeTrial && (
+          <div
+            data-testid="mandatory-pit-badge"
+            style={{
+              ...cardStyle,
+              background: (pitState?.pitStopsCompleted ?? 0) >= 1 ? '#22c55e' : '#f59e0b',
+              color: INK,
+              padding: '2.5px 9px',
+              fontSize: '9.5px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>
+              {(pitState?.pitStopsCompleted ?? 0) >= 1 ? 'PIT: 1/1 ✓' : 'PIT: 0/1 REQ'}
+            </span>
+          </div>
+        )}
 
         {pitRequested && (
           <div

@@ -5,6 +5,8 @@ import {
   saveAdConsent,
   updateGoogleConsent,
 } from '../ads/adService.js';
+import { clearAllGhosts } from '../sim/ghostRecorder.js';
+import { clearAllLapDeltaTraces } from '../sim/lapDelta.js';
 import { HUD_FONT, INK, SETTINGS_THEME, cardStyle, unskewStyle } from './hudTheme.js';
 
 const TABS = [
@@ -45,6 +47,8 @@ export function InfoLegalModal({ open = false, onClose }) {
 
   const handleClearData = () => {
     clearAllLocalGameData();
+    clearAllGhosts();
+    clearAllLapDeltaTraces();
     setConsent(loadAdConsent());
     setDataCleared(true);
   };

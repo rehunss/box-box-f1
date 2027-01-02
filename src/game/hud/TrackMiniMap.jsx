@@ -88,10 +88,12 @@ export function TrackMiniMap({ miniMapCars = [] }) {
 
   const rivals = [];
   let playerCar = null;
+  let ghostCar = null;
   for (let i = 0; i < miniMapCars.length; i += 1) {
     const car = miniMapCars[i];
     if (!car || !Number.isFinite(car.x) || !Number.isFinite(car.z)) continue;
     if (car.isPlayer) playerCar = car;
+    else if (car.isGhost) ghostCar = car;
     else rivals.push(car);
   }
 
@@ -204,6 +206,34 @@ export function TrackMiniMap({ miniMapCars = [] }) {
             />
           );
         })}
+
+        {/* PB Ghost glowing cyan pulsing dot (Time Trial) */}
+        {ghostCar && (() => {
+          const p = project(ghostCar.x, ghostCar.z);
+          return (
+            <g transform={`translate(${p.x.toFixed(1)}, ${p.y.toFixed(1)})`}>
+              <circle
+                cx="0"
+                cy="0"
+                r="6.8"
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth="1.8"
+                opacity="0.7"
+                style={{ animation: 'f1MiniMapPulse 1.15s ease-in-out infinite' }}
+              />
+              <circle
+                data-testid="minimap-ghost-dot"
+                cx="0"
+                cy="0"
+                r="3.8"
+                fill="#38bdf8"
+                stroke="#e0f2fe"
+                strokeWidth="1.2"
+              />
+            </g>
+          );
+        })()}
 
         {/* Player pulsing directional chevron */}
         {playerCar && (() => {

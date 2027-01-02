@@ -39,6 +39,7 @@ export function PreRaceMenu({
   gridPosition = 11,
   totalLaps = 5,
   physicsMode = 'arcade',
+  sessionMode = 'race',
   showRacingLine = true,
   rivalChallenge = null,
   onDismissRivalChallenge,
@@ -49,13 +50,16 @@ export function PreRaceMenu({
   onGridPositionSelect,
   onTotalLapsChange,
   onPhysicsModeSelect,
+  onSessionModeChange,
   onRacingLineToggle,
   onBackHome,
   onOpenSettings,
   onStartRace,
 }) {
+  const isTimeTrial = sessionMode === 'time_trial';
   const vp = useViewport();
   const isNarrowBanner = vp.isPortrait || vp.width < 1100;
+  const isMobilePortrait = vp.isPortrait || vp.width < 760;
   const palette = getTeamPalette(teamId);
   const teamDrivers = getTeamDrivers(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -136,16 +140,36 @@ export function PreRaceMenu({
           zIndex: 10,
           height: '100%',
           boxSizing: 'border-box',
-          padding: '18px 24px',
+          padding: isMobilePortrait ? '12px 12px 20px' : '18px 24px',
           display: 'flex',
           flexDirection: 'column',
-          justifyContent: 'space-between',
-          pointerEvents: 'none',
+          justifyContent: isMobilePortrait ? 'flex-start' : 'space-between',
+          gap: isMobilePortrait ? '10px' : '0px',
+          overflowY: isMobilePortrait ? 'auto' : 'visible',
+          overflowX: 'hidden',
+          pointerEvents: isMobilePortrait ? 'auto' : 'none',
         }}
       >
         {/* TOP HEADER BADGE */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: isMobilePortrait ? 'wrap' : 'nowrap',
+            gap: isMobilePortrait ? '8px' : '12px',
+            flexShrink: 0,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              flexWrap: isMobilePortrait ? 'wrap' : 'nowrap',
+              gap: isMobilePortrait ? '8px' : '10px',
+              width: isMobilePortrait ? '100%' : 'auto',
+            }}
+          >
             <button
               type="button"
               data-testid="menu-home-btn"
@@ -154,10 +178,10 @@ export function PreRaceMenu({
                 ...cardStyle,
                 background: '#f7f9fc',
                 color: INK,
-                padding: '9px 13px',
+                padding: isMobilePortrait ? '7px 10px' : '9px 13px',
                 cursor: 'pointer',
                 fontFamily: 'inherit',
-                fontSize: '12px',
+                fontSize: isMobilePortrait ? '11px' : '12px',
                 fontWeight: 900,
                 letterSpacing: '0.08em',
                 pointerEvents: 'auto',
@@ -174,10 +198,10 @@ export function PreRaceMenu({
                 ...cardStyle,
                 background: '#38bdf8',
                 color: INK,
-                padding: '9px 12px',
+                padding: isMobilePortrait ? '7px 10px' : '9px 12px',
                 cursor: 'pointer',
                 fontFamily: 'inherit',
-                fontSize: '11.5px',
+                fontSize: isMobilePortrait ? '11px' : '11.5px',
                 fontWeight: 900,
                 letterSpacing: '0.08em',
                 pointerEvents: 'auto',
@@ -195,26 +219,30 @@ export function PreRaceMenu({
                 alignItems: 'stretch',
                 overflow: 'hidden',
                 boxShadow: `6px 6px 0 ${INK}`,
+                flex: isMobilePortrait ? '1 1 100%' : '0 0 auto',
+                boxSizing: 'border-box',
               }}
             >
-              <div style={{ width: '12px', background: palette.primary }} />
-              <div style={{ ...unskewStyle, padding: '8px 18px 8px 14px' }}>
+              <div style={{ width: isMobilePortrait ? '8px' : '12px', background: palette.primary, flexShrink: 0 }} />
+              <div style={{ ...unskewStyle, padding: isMobilePortrait ? '6px 12px' : '8px 18px 8px 14px', minWidth: 0 }}>
                 <div
                   style={{
-                    fontSize: '9.5px',
+                    fontSize: isMobilePortrait ? '8.5px' : '9.5px',
                     fontWeight: 900,
-                    letterSpacing: '0.18em',
-                    color: safeAccent,
+                    letterSpacing: isMobilePortrait ? '0.12em' : '0.18em',
+                    color: isTimeTrial ? '#38bdf8' : safeAccent,
                   }}
                 >
-                  2026 SPEC · 22-CAR GRID · 5-LAP SPRINT
+                  {isTimeTrial
+                    ? '2026 SPEC · SOLO HOTLAP · 3D PB GHOST'
+                    : `2026 SPEC · 22-CAR GRID · ${totalLaps}-LAP SPRINT`}
                 </div>
                 <div
                   style={{
-                    fontSize: '23px',
+                    fontSize: isMobilePortrait ? '16px' : '23px',
                     fontWeight: 900,
                     letterSpacing: '0.04em',
-                    lineHeight: 1.0,
+                    lineHeight: 1.05,
                   }}
                 >
                   TEAM GARAGE <span style={{ color: '#ffd22b' }}>·</span> SILVERSTONE GP
@@ -226,22 +254,25 @@ export function PreRaceMenu({
           <div
             style={{
               ...cardStyle,
-              background: '#ef4444',
-              color: '#ffffff',
-              padding: '7px 14px',
+              background: isTimeTrial ? '#0ea5e9' : '#ef4444',
+              color: isTimeTrial ? INK : '#ffffff',
+              padding: isMobilePortrait ? '6px 10px' : '7px 14px',
               boxShadow: `5px 5px 0 ${INK}`,
+              width: isMobilePortrait ? '100%' : 'auto',
+              boxSizing: 'border-box',
             }}
           >
             <div style={{ ...unskewStyle, textAlign: 'center' }}>
-              <div style={{ fontSize: '9px', fontWeight: 900, letterSpacing: '0.12em', color: '#fef08a' }}>
-                MANDATORY FIA RULE
+              <div style={{ fontSize: '9px', fontWeight: 900, letterSpacing: '0.12em', color: isTimeTrial ? '#e0f2fe' : '#fef08a' }}>
+                {isTimeTrial ? 'SOLO HOTLAP MODE' : 'MANDATORY FIA RULE'}
               </div>
               <div style={{ fontSize: '11.5px', fontWeight: 900, letterSpacing: '0.05em' }}>
-                1 PIT STOP · OR +30s PENALTY
+                {isTimeTrial ? '⏱️ TIME TRIAL · HOTLAP SESSION' : '1 PIT STOP · OR +30s PENALTY'}
               </div>
             </div>
           </div>
 
+          {!isMobilePortrait && (
           <div
             style={{
               ...cardStyle,
@@ -271,6 +302,7 @@ export function PreRaceMenu({
               </div>
             </div>
           </div>
+          )}
         </div>
 
         {/* NARROW / MOBILE PORTRAIT RIVAL CHALLENGE STRIP (in normal flex flow — zero overlap!) */}
@@ -299,13 +331,14 @@ export function PreRaceMenu({
         <div
           style={{
             position: 'relative',
-            flex: 1,
+            flex: isMobilePortrait ? 'none' : 1,
             minHeight: 0,
             display: 'flex',
-            alignItems: isNarrowBanner ? 'stretch' : 'center',
+            flexDirection: isMobilePortrait ? 'column' : 'row',
+            alignItems: isMobilePortrait || isNarrowBanner ? 'stretch' : 'center',
             justifyContent: 'space-between',
-            gap: '20px',
-            margin: isNarrowBanner ? '6px 0 8px 0' : '12px 0 8px 0',
+            gap: isMobilePortrait ? '10px' : '20px',
+            margin: isMobilePortrait ? '0' : (isNarrowBanner ? '6px 0 8px 0' : '12px 0 8px 0'),
           }}
         >
           {rivalChallenge && !isNarrowBanner && (
@@ -333,8 +366,10 @@ export function PreRaceMenu({
           {/* LEFT COLUMN: 11-Constructor Grid Picker */}
           <div
             style={{
-              width: '300px',
-              maxHeight: '100%',
+              width: isMobilePortrait ? '100%' : '300px',
+              boxSizing: 'border-box',
+              maxHeight: isMobilePortrait ? '220px' : '100%',
+              order: isMobilePortrait ? 2 : 0,
               background: 'rgba(18, 24, 33, 0.88)',
               border: `3px solid ${INK}`,
               boxShadow: `6px 6px 0 ${INK}`,
@@ -484,9 +519,10 @@ export function PreRaceMenu({
           {/* RIGHT COLUMN: 2-Driver Picker + Race Setup Card + Start CTA */}
           <div
             style={{
-              width: '296px',
-              maxHeight: '100%',
-              overflowY: 'auto',
+              width: isMobilePortrait ? '100%' : '296px',
+              maxHeight: isMobilePortrait ? 'none' : '100%',
+              overflowY: isMobilePortrait ? 'visible' : 'auto',
+              order: isMobilePortrait ? 1 : 0,
               boxSizing: 'border-box',
               background: 'rgba(18, 24, 33, 0.89)',
               border: `3px solid ${INK}`,
@@ -500,6 +536,52 @@ export function PreRaceMenu({
               pointerEvents: 'auto',
             }}
           >
+            {/* Session Mode Segmented Toggle: GRAND PRIX vs TIME TRIAL */}
+            <div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px' }}>
+                <button
+                  type="button"
+                  data-testid="session-mode-gp"
+                  onClick={() => onSessionModeChange && onSessionModeChange('race')}
+                  style={{
+                    padding: '6px 4px',
+                    borderRadius: '6px',
+                    border: `2.5px solid ${!isTimeTrial ? '#ffd22b' : INK}`,
+                    background: !isTimeTrial ? '#ffd22b' : '#222c38',
+                    color: !isTimeTrial ? INK : '#e2e8f0',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    letterSpacing: '0.04em',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  🏁 GRAND PRIX
+                </button>
+                <button
+                  type="button"
+                  data-testid="session-mode-tt"
+                  onClick={() => onSessionModeChange && onSessionModeChange('time_trial')}
+                  style={{
+                    padding: '6px 4px',
+                    borderRadius: '6px',
+                    border: `2.5px solid ${isTimeTrial ? '#38bdf8' : INK}`,
+                    background: isTimeTrial ? '#38bdf8' : '#222c38',
+                    color: isTimeTrial ? INK : '#e2e8f0',
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    letterSpacing: '0.04em',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  ⏱️ TIME TRIAL
+                </button>
+              </div>
+            </div>
+
             {/* 2-Driver Selector (Black T-Cam vs Yellow T-Cam) */}
             <div>
               <div style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.14em', color: '#9fb0c4', marginBottom: '5px' }}>
@@ -647,6 +729,28 @@ export function PreRaceMenu({
               </div>
             </div>
 
+            {isTimeTrial ? (
+              <div
+                data-testid="tt-setup-info"
+                style={{
+                  background: 'rgba(14, 165, 233, 0.14)',
+                  border: `2px solid #38bdf8`,
+                  borderRadius: '7px',
+                  padding: '9px 10px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                }}
+              >
+                <div style={{ fontSize: '10px', fontWeight: 900, letterSpacing: '0.12em', color: '#38bdf8' }}>
+                  ⏱️ SILVERSTONE HOTLAP SESSION
+                </div>
+                <div style={{ fontSize: '10px', fontWeight: 800, color: '#e0f2fe', lineHeight: 1.35, letterSpacing: '0.03em' }}>
+                  EMPTY TRACK · ROLLING START · 3D PB GHOST · PRESS R TO RESET LAP
+                </div>
+              </div>
+            ) : (
+              <>
             {/* AI Difficulty */}
             <div>
               <div style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.14em', color: '#9fb0c4', marginBottom: '5px' }}>
@@ -815,6 +919,8 @@ export function PreRaceMenu({
                 })}
               </div>
             </div>
+              </>
+            )}
 
             {/* Compact Racing Line Toggle */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
@@ -848,7 +954,7 @@ export function PreRaceMenu({
               onClick={() => onStartRace && onStartRace()}
               style={{
                 ...cardStyle,
-                background: '#22c55e',
+                background: isTimeTrial ? '#38bdf8' : '#22c55e',
                 color: INK,
                 padding: '12px 10px',
                 cursor: 'pointer',
@@ -856,18 +962,21 @@ export function PreRaceMenu({
                 fontSize: '13.5px',
                 fontWeight: 900,
                 letterSpacing: '0.07em',
-                boxShadow: `5px 5px 0 ${INK}, 0 0 18px rgba(34, 197, 94, 0.35)`,
+                boxShadow: isTimeTrial
+                  ? `5px 5px 0 ${INK}, 0 0 18px rgba(56, 189, 248, 0.35)`
+                  : `5px 5px 0 ${INK}, 0 0 18px rgba(34, 197, 94, 0.35)`,
                 marginTop: '2px',
               }}
             >
               <span style={{ ...unskewStyle, display: 'inline-block' }}>
-                LIGHTS OUT — START RACE [ENTER]
+                {isTimeTrial ? 'START TIME TRIAL [ENTER]' : 'LIGHTS OUT — START RACE [ENTER]'}
               </span>
             </button>
           </div>
         </div>
 
-        {/* Subtle Bottom Footer Hint */}
+        {/* Subtle Bottom Footer Hint (desktop only) */}
+        {!isMobilePortrait && (
         <div style={{ display: 'flex', justifyContent: 'center' }}>
           <div
             style={{
@@ -892,6 +1001,7 @@ export function PreRaceMenu({
             <strong style={{ color: '#ffffff' }}>Esc</strong> Pause
           </div>
         </div>
+        )}
       </div>
     </main>
   );

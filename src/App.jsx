@@ -42,8 +42,13 @@ import {
   loadSavedLeaderboardName,
   pickQuickMatchLobby,
   saveLeaderboardName,
+  submitLeaderboardScore,
   unregisterPublicLobby,
 } from './game/net/globalHubClient.js';
+import {
+  LEADERBOARD_BOUNDS,
+  sanitizeDriverName,
+} from './game/net/leaderboardValidation.js';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
@@ -425,6 +430,26 @@ function mapEventToToast(evt, snapshot, now, fallbackSeq) {
         expiresAt,
       };
     }
+    case 'ghostSaved': {
+      const formatted = formatShortLapTime(data.lapTime ?? snapshot?.lastLapTime);
+      return {
+        id,
+        title: 'PB GHOST SAVED!',
+        subtitle: formatted ? `3D GHOST RECORDED · ${formatted}` : '3D PB GHOST ACTIVE',
+        tone: 'info',
+        expiresAt,
+      };
+    }
+    case 'ghostBeaten': {
+      const formatted = formatShortLapTime(data.lapTime ?? snapshot?.lastLapTime);
+      return {
+        id,
+        title: 'PB GHOST BEATEN!',
+        subtitle: formatted ? `NEW 3D GHOST · ${formatted}` : 'NEW PERSONAL BEST GHOST',
+        tone: 'purple',
+        expiresAt,
+      };
+    }
     case 'lapComplete': {
       const isBest = Boolean(data.isBest);
       const valid = data.valid !== false;
@@ -486,7 +511,9 @@ export function App() {
         ? 'menu'
         : 'landing',
   );
-  const [raceMode, setRaceMode] = useState('race'); // 'race' | 'tutorial' | 'mp_host' | 'mp_client'
+  const [raceMode, setRaceMode] = useState('race'); // 'race' | 'time_trial' | 'tutorial' | 'mp_host' | 'mp_client'
+  const [sessionMode, setSessionMode] = useState('race'); // 'race' | 'time_trial'
+  const [ghostEnabled, setGhostEnabled] = useState(true);
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -720,7 +747,8 @@ export function App() {
   const handleStartRace = useCallback(() => {
     const defaultNext = startingCompound === 'soft' ? 'medium' : 'soft';
     setNextPitCompound(defaultNext);
-    setRaceMode('race');
+    const isTimeTrial = sessionMode === 'time_trial';
+    setRaceMode(isTimeTrial ? 'time_trial' : 'race');
     setMpHumanSlots(null);
     resetRaceUiRefs();
     soundEngineRef.current?.unlock();
@@ -728,13 +756,59 @@ export function App() {
       ...INITIAL_HUD,
       compound: startingCompound,
       difficulty,
-      playerPosition: gridPosition,
-      gridPosition,
-      totalLaps,
+      totalCars: isTimeTrial ? 1 : 22,
+      playerPosition: isTimeTrial ? 1 : gridPosition,
+      gridPosition: isTimeTrial ? 1 : gridPosition,
+      totalLaps: isTimeTrial ? 999 : totalLaps,
+      racePhase: isTimeTrial ? 'racing' : 'countdown',
+      lightsOn: 0,
+      currentLapValid: true,
       pitState: { ...INITIAL_HUD.pitState, nextCompound: defaultNext },
     });
     setScreen('race');
-  }, [startingCompound, difficulty, gridPosition, totalLaps, resetRaceUiRefs]);
+  }, [sessionMode, startingCompound, difficulty, gridPosition, totalLaps, resetRaceUiRefs]);
+
+  const handleToggleGhost = useCallback(() => {
+    setGhostEnabled((v) => !v);
+  }, []);
+
+  const handleSubmitTimeTrialPb = useCallback(async () => {
+    const snap = latestHudRef.current;
+    const bestLap = snap?.bestLapTime;
+    const activeMode = settingsRef.current?.physicsMode === 'realistic' ? 'realistic' : 'arcade';
+    if (
+      Number.isFinite(bestLap) &&
+      bestLap >= LEADERBOARD_BOUNDS.lap.min &&
+      bestLap <= LEADERBOARD_BOUNDS.lap.max
+    ) {
+      try {
+        const res = await submitLeaderboardScore({
+          track: 'silverstone',
+          mode: activeMode,
+          type: 'lap',
+          driverName: sanitizeDriverName(playerNameRef.current || 'Driver'),
+          teamId: teamIdRef.current,
+          timeSec: bestLap,
+        });
+        if (res?.ok) {
+          const now = Date.now();
+          setToasts((prev) => [
+            ...prev.filter((item) => item.expiresAt > now),
+            {
+              id: `tt-pb-submit-${now}-${toastSeqRef.current++}`,
+              title: 'PB SUBMITTED TO LEADERBOARD!',
+              subtitle: `${formatShortLapTime(bestLap)}${res.rank ? ` · RANK #${res.rank}` : ''}`,
+              tone: 'purple',
+              expiresAt: now + TOAST_DURATION_MS,
+            },
+          ].slice(-MAX_VISIBLE_TOASTS));
+        }
+      } catch {
+        // Offline — still open LeaderboardModal so user sees status cleanly
+      }
+    }
+    setLeaderboardOpen(true);
+  }, []);
 
   const handleStartTutorial = useCallback(() => {
     resetRaceUiRefs();
@@ -1557,6 +1631,7 @@ export function App() {
           gridPosition={gridPosition}
           totalLaps={totalLaps}
           physicsMode={settings.physicsMode || 'arcade'}
+          sessionMode={sessionMode}
           showRacingLine={settings.showRacingLine !== false}
           rivalChallenge={rivalChallenge}
           onDismissRivalChallenge={handleDismissRivalChallenge}
@@ -1567,6 +1642,7 @@ export function App() {
           onGridPositionSelect={handleGridPositionSelect}
           onTotalLapsChange={(laps) => setTotalLaps(Math.max(1, Math.min(52, Math.round(Number(laps) || 5))))}
           onPhysicsModeSelect={handlePhysicsModeSelect}
+          onSessionModeChange={setSessionMode}
           onRacingLineToggle={handleRacingLineToggle}
           onBackHome={handleHome}
           onOpenSettings={() => setSettingsOpen(true)}
@@ -1608,6 +1684,7 @@ export function App() {
         physicsMode={settings.physicsMode || 'arcade'}
         settings={settings}
         mode={raceMode}
+        ghostEnabled={ghostEnabled}
         mpSession={mpSessionRef.current}
         tutorialRef={tutorialRef}
         onTutorialUpdate={handleTutorialUpdate}
@@ -1639,6 +1716,7 @@ export function App() {
         graphicsDetail={settings.graphicsDetail}
         settings={settings}
         mode={raceMode}
+        ghostEnabled={ghostEnabled}
         tutorialState={tutorialState}
         inputSource={inputSource}
         activeDevice={resolvedDevice}
@@ -1646,6 +1724,8 @@ export function App() {
         activeRadio={activeRadio}
         toasts={toasts}
         rivalChallenge={rivalChallenge}
+        onToggleGhost={handleToggleGhost}
+        onSubmitTimeTrialPb={handleSubmitTimeTrialPb}
         onVolumeChange={handleVolumeChange}
         onGraphicsToggle={handleGraphicsToggle}
         onRacingLineToggle={handleRacingLineToggle}

@@ -15,6 +15,7 @@ import {
   getMiniMapCars,
   getRaceClassification,
   interpolateRacePoses,
+  resetTimeTrialLap,
   restartRace,
   selectNextPitCompound,
   skipToPodium,
@@ -23,6 +24,15 @@ import {
   togglePitRequest,
   triggerPlayerPitAction,
 } from '../sim/raceControl.js';
+import {
+  clearAllGhosts,
+  commitGhostLap,
+  createGhostRecorder,
+  loadBestGhost,
+  recordGhostSample,
+  resetGhostRecorder,
+  sampleGhostPoseAtTime,
+} from '../sim/ghostRecorder.js';
 import { stepTutorial } from '../sim/tutorial.js';
 import {
   createCameraRigState,
@@ -41,6 +51,7 @@ import {
   resetCurrentLapTrace,
 } from '../sim/lapDelta.js';
 import { Car2026Rig } from './Car2026Rig.jsx';
+import { GhostCar3D } from './GhostCar3D.jsx';
 import { DrivingFx } from './DrivingFx.jsx';
 import { SilverstoneCircuitV2 } from './SilverstoneCircuitV2.jsx';
 import { SpectatorCrowd } from './SpectatorCrowd.jsx';
@@ -211,7 +222,22 @@ function buildHudSnapshot(race, drainedEvents = [], lastInput = null, extra = nu
     flagSignal: race.flagSignal ?? 'GREEN',
     // Step 4 fields
     sectors: cloneSectors(playerEntry.sectors),
-    miniMapCars: getMiniMapCars(race),
+    miniMapCars: (() => {
+      const cars = getMiniMapCars(race);
+      const gp = extra?.ghostPose;
+      if (extra?.includeGhostDot && gp?.visible && Number.isFinite(gp.x) && Number.isFinite(gp.z)) {
+        cars.push({
+          id: 'pb-ghost',
+          x: gp.x,
+          z: gp.z,
+          heading: gp.heading ?? 0,
+          isGhost: true,
+          isPlayer: false,
+          teamId: 'mercedes',
+        });
+      }
+      return cars;
+    })(),
     difficulty: race.difficulty ?? 'pro',
     // Step 5 fields
     totalCars: race.cars.length,
@@ -239,6 +265,10 @@ function buildHudSnapshot(race, drainedEvents = [], lastInput = null, extra = nu
     // Step 20 fields
     liveDeltaSec: extra?.liveDeltaSec ?? null,
     perf: extra?.perf ?? null,
+    // Step 25 Time Trial fields
+    currentLapValid: s.currentLapValid !== false && !s.trackLimits?.lapInvalid,
+    ghostLapTime: extra?.ghostLapTime ?? null,
+    ghostVisible: Boolean(extra?.ghostVisible),
   };
 }
 
@@ -293,6 +323,8 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   skipToPodiumCounter,
   settings,
   mode,
+  ghostEnabled = true,
+  onGhostStatusChange,
   mpSession,
   tutorialRef,
   onTutorialUpdate,
@@ -319,9 +351,11 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     eventBusRef.current = createSimEventBus();
   }
 
+  const resolvedPhysicsMode = physicsMode ?? settings?.physicsMode ?? 'arcade';
   const raceRef = useRef(null);
   if (!raceRef.current) {
     const isTutorial = mode === 'tutorial';
+    const isTimeTrial = mode === 'time_trial';
     const resolvedHumanSlots = isTutorial
       ? [{
           id: `player-${teamId}-${driverSlot}`,
@@ -338,13 +372,14 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
       playerTeamId: teamId,
       playerDriverSlot: driverSlot,
       playerCompound: startingCompound,
-      playerGridPosition: isTutorial ? 1 : playerGridPosition,
+      playerGridPosition: isTutorial || isTimeTrial ? 1 : playerGridPosition,
       difficulty,
-      physicsMode: physicsMode ?? settings?.physicsMode ?? 'arcade',
+      physicsMode: resolvedPhysicsMode,
       aeroAuto,
+      mode: isTimeTrial ? 'time_trial' : undefined,
       totalLaps: isTutorial ? 99 : Math.max(1, Math.min(52, Math.round(Number(totalLaps) || 5))),
       humanSlots: resolvedHumanSlots,
-      fillWithAi: isTutorial ? false : fillWithAi,
+      fillWithAi: isTutorial || isTimeTrial ? false : fillWithAi,
     });
     if (isTutorial) {
       // Launch immediately in tutorial mode so player can accelerate right away
@@ -407,6 +442,8 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   onPassByWhooshRef.current = onPassByWhoosh;
   const onTutorialUpdateRef = useRef(onTutorialUpdate);
   onTutorialUpdateRef.current = onTutorialUpdate;
+  const onGhostStatusChangeRef = useRef(onGhostStatusChange);
+  onGhostStatusChangeRef.current = onGhostStatusChange;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const qaLookRef = useRef(null);
@@ -422,8 +459,32 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
   const perfRef = useRef({ fps: 60, emaMs: 16.7, dpr: initialMaxDpr });
   const lapDeltaRef = useRef(null);
   if (!lapDeltaRef.current) {
-    lapDeltaRef.current = createLapDeltaTracker();
+    lapDeltaRef.current = createLapDeltaTracker({
+      trackId: 'silverstone',
+      physicsMode: resolvedPhysicsMode,
+    });
   }
+  const bestGhostRef = useRef(undefined);
+  if (bestGhostRef.current === undefined) {
+    bestGhostRef.current = mode === 'time_trial'
+      ? loadBestGhost('silverstone', resolvedPhysicsMode)
+      : null;
+  }
+  const ghostRecorderRef = useRef(null);
+  if (!ghostRecorderRef.current) {
+    ghostRecorderRef.current = createGhostRecorder();
+  }
+  const ghostPoseRef = useRef({
+    visible: false,
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    speed: 0,
+    steerAngle: 0,
+    activeAero: 0,
+  });
+  const pendingEventsRef = useRef([]);
   const hitstopTimerRef = useRef(0);
   const lastHitstopImpactSeqRef = useRef(0);
   const passByCooldownRef = useRef(0);
@@ -756,11 +817,107 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
           flippedCount,
         };
       },
+      seedDemoGhost: () => {
+        const race = raceRef.current;
+        const player = race?.cars?.[race.playerIndex];
+        if (!race || !player) return null;
+        const s = player.state;
+        const activePhysics = s.physicsMode ?? race.physicsMode ?? resolvedPhysicsMode;
+
+        // Build a valid 1-lap PB ghost using the exact public ghostRecorder API
+        clearAllGhosts();
+        const rec = createGhostRecorder();
+        const demoLapTime = 68.4;
+        const dtStep = 0.1;
+        const stepsCount = Math.round(demoLapTime / dtStep);
+        for (let i = 0; i <= stepsCount; i += 1) {
+          const t = Number((i * dtStep).toFixed(3));
+          const frac = i / stepsCount;
+          const prog = (0.0045 + frac * 0.9955) % 1;
+          const pose = SILVERSTONE_TRACK.getStartPose(prog, 2.2);
+          recordGhostSample(
+            rec,
+            {
+              x: pose.x,
+              y: pose.y ?? 0,
+              z: pose.z,
+              heading: pose.heading,
+              speed: 68,
+              steerAngle: 0,
+              activeAero: 0.85,
+            },
+            t,
+          );
+        }
+        const commitRes = commitGhostLap(rec, {
+          lapTime: demoLapTime,
+          isValid: true,
+          trackId: 'silverstone',
+          physicsMode: activePhysics,
+          teamId: 'mercedes',
+          compound: 'soft',
+          driverName: 'PB GHOST',
+        });
+        if (commitRes?.ghost) {
+          bestGhostRef.current = commitRes.ghost;
+          onGhostStatusChangeRef.current?.({
+            hasGhost: true,
+            lapTime: commitRes.ghost.lapTime ?? demoLapTime,
+          });
+        }
+
+        // Place player on Hamilton Straight on lap 1 at lapTime = 0.6s right behind/beside ghost
+        const playerPose = SILVERSTONE_TRACK.getStartPose(0.0108, -0.4);
+        const proj = SILVERSTONE_TRACK.projectPoint(playerPose.x, playerPose.z, -1);
+        race.phase = 'racing';
+        race.lightsOn = 0;
+        race.lightsOutFlashTimer = 0;
+        s.lap = 1;
+        s.lapTime = 0.6;
+        s.currentLapValid = true;
+        if (s.trackLimits) s.trackLimits.lapInvalid = false;
+        s.x = playerPose.x;
+        s.z = playerPose.z;
+        s.heading = playerPose.heading;
+        s.prevX = playerPose.x;
+        s.prevZ = playerPose.z;
+        s.prevHeading = playerPose.heading;
+        s.renderX = playerPose.x;
+        s.renderZ = playerPose.z;
+        s.renderHeading = playerPose.heading;
+        s.speed = 64;
+        s.vx = Math.sin(playerPose.heading) * 64;
+        s.vz = Math.cos(playerPose.heading) * 64;
+        s.progress = proj.progress;
+        s.trackIndex = proj.index;
+        s.lateralOffset = proj.lateralOffset;
+
+        const ok = sampleGhostPoseAtTime(bestGhostRef.current, s.lapTime, ghostPoseRef.current);
+        if (!ok && ghostPoseRef.current) {
+          ghostPoseRef.current.visible = false;
+        }
+
+        snapCameraRig(cameraRigRef.current);
+        syncLightToCar(s);
+        updateArcadeCamera(camera, cameraMode, s, 0, cameraRigRef.current, settingsRef.current?.cameraFov ?? 48);
+        onHudUpdateRef.current?.(buildHudSnapshot(race, [], lastInputSnapshotRef.current, {
+          includeGhostDot: mode === 'time_trial' && ghostEnabled,
+          ghostPose: ghostPoseRef.current,
+          ghostLapTime: bestGhostRef.current?.lapTime ?? null,
+          ghostVisible: Boolean(ghostPoseRef.current?.visible),
+        }));
+        return {
+          ghostLapTime: bestGhostRef.current?.lapTime ?? null,
+          ghostPose: { ...ghostPoseRef.current },
+          playerLap: s.lap,
+          playerLapTime: s.lapTime,
+        };
+      },
     };
     return () => {
       delete window.__SILVERSTONE_QA__;
     };
-  }, [scene, camera, cameraMode]);
+  }, [scene, camera, cameraMode, mode, ghostEnabled, resolvedPhysicsMode]);
 
   useEffect(() => {
     if (teamId === lastTeamRef.current) return;
@@ -841,14 +998,26 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     lastResetRef.current = resetCounter;
     const race = raceRef.current;
     const player = race.cars[race.playerIndex];
-    resetCarToTrack(player.state, SILVERSTONE_TRACK);
+    if (mode === 'time_trial') {
+      resetTimeTrialLap(race, SILVERSTONE_TRACK);
+      resetGhostRecorder(ghostRecorderRef.current);
+      resetCurrentLapTrace(lapDeltaRef.current);
+      if (ghostPoseRef.current) ghostPoseRef.current.visible = false;
+    } else {
+      resetCarToTrack(player.state, SILVERSTONE_TRACK);
+    }
     interpolateRacePoses(race, 1);
     accumulatorRef.current = 0;
     snapCameraRig(cameraRigRef.current);
     syncLightToCar(player.state);
     updateArcadeCamera(camera, cameraMode, player.state, 0, cameraRigRef.current, effectiveBaseFov);
-    onHudUpdateRef.current?.(buildHudSnapshot(race, []));
-  }, [resetCounter, camera, cameraMode, effectiveBaseFov]);
+    onHudUpdateRef.current?.(buildHudSnapshot(race, [], lastInputSnapshotRef.current, {
+      includeGhostDot: mode === 'time_trial' && ghostEnabled,
+      ghostPose: ghostPoseRef.current,
+      ghostLapTime: bestGhostRef.current?.lapTime ?? null,
+      ghostVisible: Boolean(ghostPoseRef.current?.visible),
+    }));
+  }, [resetCounter, mode, ghostEnabled, camera, cameraMode, effectiveBaseFov]);
 
   useEffect(() => {
     if (skipToPodiumCounter === lastSkipToPodiumCounterRef.current) return;
@@ -864,18 +1033,21 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     if (restartCounter === lastRestartRef.current) return;
     lastRestartRef.current = restartCounter;
     const isTutorial = mode === 'tutorial';
+    const isTimeTrial = mode === 'time_trial';
+    const activePhysics = physicsMode ?? settings?.physicsMode ?? 'arcade';
     const race = restartRace(raceRef.current, {
       track: SILVERSTONE_TRACK,
       playerTeamId: teamId,
       playerDriverSlot: driverSlot,
       playerCompound: startingCompound,
-      playerGridPosition: isTutorial ? 1 : playerGridPosition,
+      playerGridPosition: isTutorial || isTimeTrial ? 1 : playerGridPosition,
       difficulty,
-      physicsMode: physicsMode ?? settings?.physicsMode ?? 'arcade',
+      physicsMode: activePhysics,
       aeroAuto,
+      mode: isTimeTrial ? 'time_trial' : undefined,
       totalLaps: isTutorial ? 99 : Math.max(1, Math.min(52, Math.round(Number(totalLaps) || 5))),
       humanSlots,
-      fillWithAi: isTutorial ? false : fillWithAi,
+      fillWithAi: isTutorial || isTimeTrial ? false : fillWithAi,
     });
     if (isTutorial) {
       race.phase = 'racing';
@@ -891,11 +1063,27 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     playerStateRef.current = player.state;
     playerPitStateRef.current = player.pitState ?? null;
     eventBusRef.current.clear();
+    pendingEventsRef.current = [];
     accumulatorRef.current = 0;
     hitstopTimerRef.current = 0;
     lastHitstopImpactSeqRef.current = 0;
     passByCooldownRef.current = 0;
-    lapDeltaRef.current = createLapDeltaTracker();
+    lapDeltaRef.current = createLapDeltaTracker({
+      trackId: 'silverstone',
+      physicsMode: activePhysics,
+    });
+    if (isTimeTrial) {
+      bestGhostRef.current = loadBestGhost('silverstone', activePhysics);
+      resetGhostRecorder(ghostRecorderRef.current);
+      if (ghostPoseRef.current) ghostPoseRef.current.visible = false;
+      onGhostStatusChangeRef.current?.({
+        hasGhost: Boolean(bestGhostRef.current),
+        lapTime: bestGhostRef.current?.lapTime ?? null,
+      });
+    } else {
+      bestGhostRef.current = null;
+      if (ghostPoseRef.current) ghostPoseRef.current.visible = false;
+    }
     lastLightsRef.current = race.lightsOn ?? 0;
     lastFlagRef.current = race.flagSignal ?? 'GREEN';
     lastPitReqFlagRef.current = Boolean(player.pitState?.pitRequested);
@@ -919,7 +1107,12 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     snapCameraRig(cameraRigRef.current);
     syncLightToCar(player.state);
     updateArcadeCamera(camera, cameraMode, player.state, 0, cameraRigRef.current, effectiveBaseFov);
-    onHudUpdateRef.current?.(buildHudSnapshot(race, []));
+    onHudUpdateRef.current?.(buildHudSnapshot(race, [], lastInputSnapshotRef.current, {
+      includeGhostDot: mode === 'time_trial' && ghostEnabled,
+      ghostPose: ghostPoseRef.current,
+      ghostLapTime: bestGhostRef.current?.lapTime ?? null,
+      ghostVisible: Boolean(ghostPoseRef.current?.visible),
+    }));
   }, []);
 
   // Priority -1: advance simulation, interpolate ALL car poses, move key light & camera
@@ -992,11 +1185,58 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
             handling,
             humanInputsById,
           });
+          if (mode === 'time_trial') {
+            const stepEvents = eventBusRef.current.drain();
+            for (let i = 0; i < stepEvents.length; i += 1) {
+              const evt = stepEvents[i];
+              pendingEventsRef.current.push(evt);
+              if (evt?.type === 'lapComplete' && evt?.payload?.isPlayer !== false) {
+                const lapTime = evt.payload?.lapTime ?? playerState.lastLapTime;
+                const isValid = evt.payload?.valid !== false;
+                const activePhysics = playerState.physicsMode ?? race.physicsMode ?? resolvedPhysicsMode;
+                const res = commitGhostLap(ghostRecorderRef.current, {
+                  lapTime,
+                  isValid,
+                  trackId: 'silverstone',
+                  physicsMode: activePhysics,
+                  teamId,
+                  compound: playerState.compound ?? startingCompound,
+                  driverName: playerEntry.name ?? 'Driver',
+                });
+                resetGhostRecorder(ghostRecorderRef.current);
+                if (res?.saved) {
+                  bestGhostRef.current = res.ghost;
+                  onGhostStatusChangeRef.current?.({
+                    hasGhost: true,
+                    lapTime: res.ghost?.lapTime ?? lapTime,
+                  });
+                  pendingEventsRef.current.push({
+                    type: res.beatenPrevious ? 'ghostBeaten' : 'ghostSaved',
+                    payload: { lapTime: res.ghost?.lapTime ?? lapTime },
+                  });
+                }
+              }
+            }
+            if ((playerState.lap ?? 0) >= 1) {
+              recordGhostSample(ghostRecorderRef.current, playerState, playerState.lapTime ?? 0);
+            }
+          }
           accumulatorRef.current -= FIXED_DT;
           steps += 1;
         }
         if (steps === MAX_SUBSTEPS && accumulatorRef.current > FIXED_DT) {
           accumulatorRef.current = 0;
+        }
+
+        if (mode === 'time_trial') {
+          const ok = sampleGhostPoseAtTime(
+            bestGhostRef.current,
+            (playerState.lap ?? 0) >= 1 ? (playerState.lapTime ?? 0) : -1,
+            ghostPoseRef.current,
+          );
+          if (!ok && ghostPoseRef.current) {
+            ghostPoseRef.current.visible = false;
+          }
         }
 
         const isSoloRealistic =
@@ -1125,7 +1365,11 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
     hudTimerRef.current += clampedDelta;
     if (hudTimerRef.current >= HUD_UPDATE_INTERVAL) {
       hudTimerRef.current = 0;
-      const drainedEvents = eventBusRef.current.drain();
+      const busEvents = eventBusRef.current.drain();
+      const drainedEvents = pendingEventsRef.current.length > 0
+        ? [...pendingEventsRef.current, ...busEvents]
+        : busEvents;
+      pendingEventsRef.current = [];
       for (let i = 0; i < drainedEvents.length; i += 1) {
         const evt = drainedEvents[i];
         if (evt?.type === 'lapComplete' && evt?.payload?.isPlayer !== false) {
@@ -1146,6 +1390,10 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
       onHudUpdateRef.current?.(buildHudSnapshot(race, drainedEvents, lastInputSnapshotRef.current, {
         liveDeltaSec,
         perf: perfRef.current,
+        includeGhostDot: mode === 'time_trial' && ghostEnabled,
+        ghostPose: ghostPoseRef.current,
+        ghostLapTime: bestGhostRef.current?.lapTime ?? null,
+        ghostVisible: Boolean(ghostPoseRef.current?.visible),
       }));
       if (mode === 'tutorial' && tutorialRef?.current) {
         onTutorialUpdateRef.current?.({ ...tutorialRef.current });
@@ -1232,6 +1480,13 @@ const SilverstoneSimulation = React.memo(function SilverstoneSimulation({
         />
       ))}
 
+      <GhostCar3D
+        visible={mode === 'time_trial' && ghostEnabled}
+        ghostPoseRef={ghostPoseRef}
+        playerStateRef={playerStateRef}
+        teamId={teamId}
+      />
+
       <DrivingFx stateRef={playerStateRef} />
       <ComedyCues3D
         stateRef={playerStateRef}
@@ -1257,6 +1512,8 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
   skipToPodiumCounter = 0,
   settings = null,
   mode = 'race',
+  ghostEnabled = true,
+  onGhostStatusChange = null,
   mpSession = null,
   tutorialRef = null,
   onTutorialUpdate = null,
@@ -1395,6 +1652,8 @@ export const SilverstoneWorld = React.memo(function SilverstoneWorld({
           skipToPodiumCounter={skipToPodiumCounter}
           settings={settings}
           mode={mode}
+          ghostEnabled={ghostEnabled}
+          onGhostStatusChange={onGhostStatusChange}
           mpSession={mpSession}
           tutorialRef={tutorialRef}
           onTutorialUpdate={onTutorialUpdate}

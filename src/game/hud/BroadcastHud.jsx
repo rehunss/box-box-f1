@@ -13,7 +13,7 @@ import { TouchControlsOverlay } from './TouchControlsOverlay.jsx';
 import { TutorialOverlay } from './TutorialOverlay.jsx';
 import { DrivingControlBar } from './ControlGlyphs.jsx';
 import { RivalChallengeBanner } from './RivalChallengeBanner.jsx';
-import { DARK_PANEL, cardStyle, unskewStyle } from './hudTheme.js';
+import { DARK_PANEL, DEEP_DARK, cardStyle, formatLapTime, unskewStyle } from './hudTheme.js';
 
 export function BroadcastHud({
   hud,
@@ -30,6 +30,7 @@ export function BroadcastHud({
   graphicsDetail = 'preview',
   settings,
   mode = 'race',
+  ghostEnabled = true,
   tutorialState = null,
   inputSource = 'keyboard',
   activeDevice = 'keyboard',
@@ -37,6 +38,8 @@ export function BroadcastHud({
   activeRadio = null,
   toasts = [],
   rivalChallenge = null,
+  onToggleGhost,
+  onSubmitTimeTrialPb,
   onVolumeChange,
   onGraphicsToggle,
   onRacingLineToggle,
@@ -292,8 +295,158 @@ export function BroadcastHud({
             palette={palette}
             fieldSize={fieldSize}
             playerPosition={playerPosition}
+            mode={mode}
           />
-          {mode !== 'tutorial' && (
+          {mode === 'time_trial' ? (
+            <div
+              data-testid="time-trial-panel"
+              style={{
+                width: '214px',
+                background: 'rgba(18, 24, 33, 0.90)',
+                border: `2.5px solid ${INK}`,
+                boxShadow: `4px 4px 0 ${INK}`,
+                borderRadius: '8px',
+                overflow: 'hidden',
+                color: '#ffffff',
+                pointerEvents: 'auto',
+              }}
+            >
+              <div
+                style={{
+                  background: DEEP_DARK,
+                  borderBottom: `2px solid ${INK}`,
+                  padding: '5px 8px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '6px',
+                }}
+              >
+                <span style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.12em', color: '#38bdf8' }}>
+                  ⏱️ TIME TRIAL
+                </span>
+                {(() => {
+                  const lapValid = hud?.currentLapValid !== false && !hud?.trackLimits?.lapInvalid;
+                  return (
+                    <span
+                      data-testid="tt-lap-valid-badge"
+                      style={{
+                        padding: '1px 5px',
+                        borderRadius: '3px',
+                        border: `1.5px solid ${INK}`,
+                        background: lapValid ? '#22c55e' : '#ef4444',
+                        color: lapValid ? INK : '#ffffff',
+                        fontSize: '8.5px',
+                        fontWeight: 900,
+                        letterSpacing: '0.07em',
+                      }}
+                    >
+                      {lapValid ? 'LAP VALID' : 'LAP INVALIDATED'}
+                    </span>
+                  );
+                })()}
+              </div>
+
+              <div style={{ padding: '7px 8px', display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.1em', color: '#9fb0c4' }}>
+                    CURRENT LAP
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '14px',
+                      fontWeight: 900,
+                      color: hud?.currentLapValid !== false && !hud?.trackLimits?.lapInvalid ? '#ffffff' : '#ff5c66',
+                      textDecoration: hud?.currentLapValid !== false && !hud?.trackLimits?.lapInvalid ? 'none' : 'line-through',
+                    }}
+                  >
+                    {formatLapTime(hud?.lapTime ?? 0)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.1em', color: '#9fb0c4' }}>
+                    SESSION BEST
+                  </span>
+                  <span style={{ fontSize: '13px', fontWeight: 900, color: '#c8f542' }}>
+                    {formatLapTime(hud?.bestLapTime ?? null)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                  <span style={{ fontSize: '9px', fontWeight: 800, letterSpacing: '0.1em', color: '#9fb0c4' }}>
+                    PB GHOST
+                  </span>
+                  <span style={{ fontSize: '13px', fontWeight: 900, color: '#38bdf8' }}>
+                    {formatLapTime(hud?.ghostLapTime ?? null)}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', marginTop: '2px' }}>
+                  <button
+                    type="button"
+                    data-testid="tt-toggle-ghost-btn"
+                    onClick={() => onToggleGhost?.()}
+                    style={{
+                      padding: '5px 4px',
+                      borderRadius: '5px',
+                      border: `2px solid ${ghostEnabled ? '#38bdf8' : INK}`,
+                      background: ghostEnabled ? '#38bdf8' : '#222c38',
+                      color: ghostEnabled ? INK : '#cbd5e1',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      fontSize: '9.5px',
+                      fontWeight: 900,
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    GHOST: {ghostEnabled ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="tt-reset-lap-btn"
+                    onClick={() => onReset?.()}
+                    style={{
+                      padding: '5px 4px',
+                      borderRadius: '5px',
+                      border: `2px solid ${INK}`,
+                      background: '#f5c842',
+                      color: INK,
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      fontSize: '9.5px',
+                      fontWeight: 900,
+                      letterSpacing: '0.03em',
+                    }}
+                  >
+                    ↺ RESET LAP (R)
+                  </button>
+                </div>
+
+                {Number.isFinite(hud?.bestLapTime) && hud.bestLapTime > 0 && (
+                  <button
+                    type="button"
+                    data-testid="tt-submit-pb-btn"
+                    onClick={() => onSubmitTimeTrialPb?.()}
+                    style={{
+                      padding: '6px 6px',
+                      borderRadius: '5px',
+                      border: `2px solid ${INK}`,
+                      background: '#a855f7',
+                      color: '#ffffff',
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      fontSize: '10px',
+                      fontWeight: 900,
+                      letterSpacing: '0.06em',
+                    }}
+                  >
+                    🏆 SUBMIT PB
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : mode !== 'tutorial' && (
             <StandingsTower
               standings={standings}
               gapMode={gapMode}
