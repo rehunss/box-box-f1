@@ -36,8 +36,13 @@ import { LeaderboardModal } from './game/hud/LeaderboardModal.jsx';
 import { PrivacyConsentGate } from './game/hud/PrivacyConsentGate.jsx';
 import { loadPrivacyAccepted } from './game/ads/adService.js';
 import {
+  createLobbyHostToken,
+  fetchPublicLobbies,
+  heartbeatPublicLobby,
   loadSavedLeaderboardName,
+  pickQuickMatchLobby,
   saveLeaderboardName,
+  unregisterPublicLobby,
 } from './game/net/globalHubClient.js';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
@@ -492,6 +497,9 @@ export function App() {
   const [lobbyState, setLobbyState] = useState(null);
   const [lobbyError, setLobbyError] = useState(null);
   const [hostLostRoomCode, setHostLostRoomCode] = useState('');
+  const [createPublicLobby, setCreatePublicLobby] = useState(true);
+  const [quickMatchNotice, setQuickMatchNotice] = useState('');
+  const [quickMatching, setQuickMatching] = useState(false);
   const [mpHumanSlots, setMpHumanSlots] = useState(null);
   const [mpFillWithAi, setMpFillWithAi] = useState(true);
 
@@ -511,6 +519,8 @@ export function App() {
   const inputRef = useRef(null);
   const tutorialRef = useRef(null);
   const mpSessionRef = useRef(null);
+  const lobbyHostTokenRef = useRef('');
+  const activePublicRoomRef = useRef('');
   const toastSeqRef = useRef(0);
   const lastRadioIdRef = useRef(null);
   const lastLightsOnRef = useRef(0);
@@ -587,6 +597,12 @@ export function App() {
       window.removeEventListener('pointerdown', handleUnlock);
       window.removeEventListener('keydown', handleUnlock);
       soundEngineRef.current?.dispose();
+      const activeCode = activePublicRoomRef.current;
+      const hostToken = lobbyHostTokenRef.current;
+      activePublicRoomRef.current = '';
+      if (activeCode && hostToken) {
+        unregisterPublicLobby(activeCode, { hostToken, keepalive: true }).catch(() => {});
+      }
       mpSessionRef.current?.leave?.();
     };
   }, []);
@@ -737,7 +753,17 @@ export function App() {
     setScreen('lobby');
   }, []);
 
+  const unregisterActivePublicLobby = useCallback(({ keepalive = false } = {}) => {
+    const code = activePublicRoomRef.current;
+    const hostToken = lobbyHostTokenRef.current;
+    activePublicRoomRef.current = '';
+    if (!code || !hostToken) return;
+    unregisterPublicLobby(code, { hostToken, keepalive }).catch(() => {});
+  }, []);
+
   const handleBackToGarage = useCallback(() => {
+    unregisterActivePublicLobby({ keepalive: true });
+    setQuickMatchNotice('');
     mpSessionRef.current?.leave?.();
     mpSessionRef.current = null;
     setLobbyState(null);
@@ -745,9 +771,11 @@ export function App() {
     resetRaceUiRefs();
     soundEngineRef.current?.updateTelemetry({ paused: true, active: false });
     setScreen('menu');
-  }, [resetRaceUiRefs]);
+  }, [resetRaceUiRefs, unregisterActivePublicLobby]);
 
   const handleHome = useCallback(() => {
+    unregisterActivePublicLobby({ keepalive: true });
+    setQuickMatchNotice('');
     mpSessionRef.current?.leave?.();
     mpSessionRef.current = null;
     setLobbyState(null);
@@ -755,7 +783,7 @@ export function App() {
     resetRaceUiRefs();
     soundEngineRef.current?.updateTelemetry({ paused: true, active: false });
     setScreen('landing');
-  }, [resetRaceUiRefs]);
+  }, [resetRaceUiRefs, unregisterActivePublicLobby]);
 
   const attachMpSession = useCallback((session, role) => {
     mpSessionRef.current?.leave?.();
@@ -776,16 +804,27 @@ export function App() {
       if (Number.isFinite(payload?.config?.totalLaps)) {
         setTotalLaps(Math.max(1, Math.min(52, Math.round(payload.config.totalLaps))));
       }
+      if (payload?.config?.physicsMode === 'realistic' || payload?.config?.physicsMode === 'arcade') {
+        handleUpdateSettings({ physicsMode: payload.config.physicsMode });
+      }
+      if (role === 'host') {
+        unregisterActivePublicLobby({ keepalive: true });
+      }
       setRaceMode(role === 'host' ? 'mp_host' : 'mp_client');
       resetRaceUiRefs();
       soundEngineRef.current?.unlock();
       setScreen('race');
     });
     setLobbyState(session.getLobbyState());
-  }, [resetRaceUiRefs]);
+  }, [handleUpdateSettings, resetRaceUiRefs, unregisterActivePublicLobby]);
 
-  const handleCreateLobby = useCallback(() => {
+  const handleCreateLobby = useCallback((options = {}) => {
+    unregisterActivePublicLobby({ keepalive: true });
     setHostLostRoomCode('');
+    const isPublic = typeof options?.isPublic === 'boolean' ? options.isPublic : createPublicLobby;
+    lobbyHostTokenRef.current = createLobbyHostToken();
+    setQuickMatchNotice(typeof options?.notice === 'string' ? options.notice : '');
+    const physicsMode = settingsRef.current?.physicsMode === 'realistic' ? 'realistic' : 'arcade';
     const code = generateRoomCode();
     const session = createMultiplayerSession({
       role: 'host',
@@ -794,9 +833,11 @@ export function App() {
       teamId,
       driverSlot,
       compound: startingCompound,
+      isPublic,
+      physicsMode,
     });
     attachMpSession(session, 'host');
-  }, [playerName, teamId, driverSlot, startingCompound, attachMpSession]);
+  }, [createPublicLobby, playerName, teamId, driverSlot, startingCompound, attachMpSession, unregisterActivePublicLobby]);
 
   const handleJoinLobby = useCallback((code) => {
     const norm = normalizeRoomCode(code);
@@ -804,6 +845,8 @@ export function App() {
       setLobbyError('Please enter a valid room code (e.g. BOX-7K2M).');
       return;
     }
+    unregisterActivePublicLobby({ keepalive: true });
+    setQuickMatchNotice('');
     setHostLostRoomCode('');
     const session = createMultiplayerSession({
       role: 'client',
@@ -814,15 +857,114 @@ export function App() {
       compound: startingCompound,
     });
     attachMpSession(session, 'client');
-  }, [playerName, teamId, driverSlot, startingCompound, attachMpSession]);
+  }, [playerName, teamId, driverSlot, startingCompound, attachMpSession, unregisterActivePublicLobby]);
+
+  const handleQuickMatch = useCallback(async (lobbiesHint = null) => {
+    setQuickMatching(true);
+    setLobbyError(null);
+    const preferredMode = settingsRef.current?.physicsMode === 'realistic' ? 'realistic' : 'arcade';
+    try {
+      const res = await fetchPublicLobbies({ track: 'silverstone' });
+      const list = res?.ok && Array.isArray(res.lobbies)
+        ? res.lobbies
+        : (Array.isArray(lobbiesHint) ? lobbiesHint : []);
+      const best = pickQuickMatchLobby(list, { preferredMode });
+      if (best?.roomCode) {
+        handleJoinLobby(best.roomCode);
+      } else {
+        setCreatePublicLobby(true);
+        handleCreateLobby({
+          isPublic: true,
+          notice: 'No open public lobbies found — opened a PUBLIC lobby so other players can Quick Match onto your grid!',
+        });
+      }
+    } catch {
+      const fallbackList = Array.isArray(lobbiesHint) ? lobbiesHint : [];
+      const best = pickQuickMatchLobby(fallbackList, { preferredMode });
+      if (best?.roomCode) {
+        handleJoinLobby(best.roomCode);
+      } else {
+        setCreatePublicLobby(true);
+        handleCreateLobby({
+          isPublic: true,
+          notice: 'No open public lobbies found — opened a PUBLIC lobby so other players can Quick Match onto your grid!',
+        });
+      }
+    } finally {
+      setQuickMatching(false);
+    }
+  }, [handleJoinLobby, handleCreateLobby]);
 
   const handleLeaveLobby = useCallback(() => {
+    unregisterActivePublicLobby({ keepalive: true });
+    setQuickMatchNotice('');
     mpSessionRef.current?.leave?.();
     mpSessionRef.current = null;
     setLobbyState(null);
     setLobbyError(null);
     setHostLostRoomCode('');
-  }, []);
+  }, [unregisterActivePublicLobby]);
+
+  // Host Public Lobby Directory Heartbeat & Cleanup
+  useEffect(() => {
+    const isHostedPublicLobby =
+      mpSessionRef.current?.role === 'host' &&
+      Boolean(lobbyState?.roomCode) &&
+      lobbyState?.status === 'lobby' &&
+      lobbyState?.config?.isPublic === true;
+
+    if (!isHostedPublicLobby) {
+      if (activePublicRoomRef.current) {
+        unregisterActivePublicLobby({ keepalive: true });
+      }
+      return undefined;
+    }
+
+    const roomCode = lobbyState.roomCode;
+    activePublicRoomRef.current = roomCode;
+    if (!lobbyHostTokenRef.current) {
+      lobbyHostTokenRef.current = createLobbyHostToken();
+    }
+
+    const players = Array.isArray(lobbyState.players) ? lobbyState.players : [];
+    const hostPlayer =
+      players.find((p) => p.isHost) ||
+      players.find((p) => p.peerId === lobbyState.hostId) ||
+      null;
+    const cfg = lobbyState.config || {};
+
+    const sendHeartbeat = () => {
+      if (!activePublicRoomRef.current || activePublicRoomRef.current !== roomCode) return;
+      heartbeatPublicLobby({
+        roomCode,
+        hostName: hostPlayer?.name || playerName || 'Driver',
+        hostTeamId: hostPlayer?.teamId || teamId || 'ferrari',
+        hostToken: lobbyHostTokenRef.current,
+        track: 'silverstone',
+        physicsMode: cfg.physicsMode === 'realistic' ? 'realistic' : 'arcade',
+        difficulty: cfg.difficulty || 'pro',
+        totalLaps: Number.isFinite(cfg.totalLaps) ? cfg.totalLaps : 5,
+        fillWithAi: cfg.fillWithAi !== false,
+        playerCount: Math.max(1, players.length),
+        maxPlayers: 8,
+        status: 'lobby',
+      }).catch(() => {});
+    };
+
+    sendHeartbeat();
+    const timer = window.setInterval(sendHeartbeat, 15_000);
+    const handleUnload = () => {
+      unregisterActivePublicLobby({ keepalive: true });
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [lobbyState, playerName, teamId, unregisterActivePublicLobby]);
 
   const handleTeamCycle = useCallback(() => {
     setTeamId((prev) => {
@@ -1322,6 +1464,12 @@ export function App() {
           compound={startingCompound}
           error={lobbyError}
           hostLostRoomCode={hostLostRoomCode}
+          createPublicLobby={createPublicLobby}
+          onCreatePublicLobbyChange={setCreatePublicLobby}
+          quickMatching={quickMatching}
+          quickMatchNotice={quickMatchNotice}
+          onDismissQuickMatchNotice={() => setQuickMatchNotice('')}
+          onQuickMatch={handleQuickMatch}
           onRejoinLobby={handleJoinLobby}
           onPlayerNameChange={handlePlayerNameChange}
           onTeamChange={handleTeamSelect}

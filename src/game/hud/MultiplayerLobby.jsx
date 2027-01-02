@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { TEAMS_2026, getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
 import { getTeamDrivers } from '../sim/roster.js';
+import { fetchPublicLobbies } from '../net/globalHubClient.js';
 import {
   DARK_PANEL,
   HUD_FONT,
@@ -23,6 +24,12 @@ export function MultiplayerLobby({
   compound = 'soft',
   error = null,
   hostLostRoomCode = '',
+  createPublicLobby = true,
+  onCreatePublicLobbyChange,
+  quickMatching = false,
+  quickMatchNotice = '',
+  onDismissQuickMatchNotice,
+  onQuickMatch,
   onRejoinLobby,
   onPlayerNameChange,
   onTeamChange,
@@ -38,13 +45,47 @@ export function MultiplayerLobby({
 }) {
   const [joinCode, setJoinCode] = useState(initialRoomCode || '');
   const [copiedLabel, setCopiedLabel] = useState('');
+  const [publicLobbies, setPublicLobbies] = useState([]);
+  const [loadingLobbies, setLoadingLobbies] = useState(false);
+  const [lobbiesLoadedOnce, setLobbiesLoadedOnce] = useState(false);
+  const [lobbiesError, setLobbiesError] = useState(null);
   const vp = useViewport();
 
   const inRoom = Boolean(lobbyState?.roomCode);
   const players = Array.isArray(lobbyState?.players) ? lobbyState.players : [];
   const localPlayer = players.find((p) => p.peerId === localPeerId) ?? null;
   const isHost = Boolean(localPlayer?.isHost || (lobbyState && lobbyState.hostId === localPeerId));
-  const cfg = lobbyState?.config ?? { totalLaps: 5, difficulty: 'pro', fillWithAi: true };
+  const cfg = lobbyState?.config ?? { totalLaps: 5, difficulty: 'pro', fillWithAi: true, physicsMode: 'arcade', isPublic: false };
+  const isPublicRoom = Boolean(cfg.isPublic);
+  const openRoomCount = publicLobbies.filter((r) => (r.playerCount ?? 0) < (r.maxPlayers ?? 8)).length;
+
+  const refreshPublicLobbies = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoadingLobbies(true);
+    try {
+      const res = await fetchPublicLobbies({ track: 'silverstone' });
+      if (res?.ok && Array.isArray(res.lobbies)) {
+        setPublicLobbies(res.lobbies);
+        setLobbiesError(null);
+      } else {
+        setLobbiesError(res?.error || 'Unable to reach public lobby directory.');
+      }
+    } catch {
+      setLobbiesError('Offline — unable to reach public lobby directory.');
+    } finally {
+      setLoadingLobbies(false);
+      setLobbiesLoadedOnce(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (inRoom) return undefined;
+    refreshPublicLobbies({ silent: false });
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshPublicLobbies({ silent: true });
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [inRoom, refreshPublicLobbies]);
   const network = lobbyState?.network ?? {
     connectionState: 'connected',
     mode: 'p2p',
@@ -136,7 +177,7 @@ export function MultiplayerLobby({
         <div style={{ ...cardStyle, background: DARK_PANEL, padding: '8px 18px' }}>
           <div style={{ ...unskewStyle, textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px' }}>
             <div style={{ fontSize: '9px', fontWeight: 900, letterSpacing: '0.16em', color: '#38bdf8' }}>
-              SERVERLESS P2P · HOST-AUTHORITATIVE
+              EDGE RELAY · HOST-AUTHORITATIVE
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
               {inRoom && (
@@ -157,6 +198,24 @@ export function MultiplayerLobby({
                   {netPill.text}
                 </span>
               )}
+              {inRoom && (
+                <span
+                  data-testid="lobby-visibility-pill"
+                  style={{
+                    background: isPublicRoom ? '#34d399' : '#334155',
+                    color: isPublicRoom ? INK : '#f1f5f9',
+                    border: `2px solid ${INK}`,
+                    borderRadius: '4px',
+                    padding: '2px 7px',
+                    fontSize: '9px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {isPublicRoom ? '🌐 PUBLIC' : '🔒 PRIVATE'}
+                </span>
+              )}
               <div style={{ fontSize: '18px', fontWeight: 900, letterSpacing: '0.06em' }}>
                 {inRoom ? `ROOM ${lobbyState.roomCode}` : 'MULTIPLAYER LOBBY'}
               </div>
@@ -164,6 +223,49 @@ export function MultiplayerLobby({
           </div>
         </div>
       </div>
+
+      {inRoom && quickMatchNotice && (
+        <div
+          data-testid="quick-match-banner"
+          style={{
+            background: '#0c2d48',
+            border: '2px solid #38bdf8',
+            borderRadius: '8px',
+            padding: '9px 12px',
+            marginBottom: '10px',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '10px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ fontSize: '12px', fontWeight: 800, color: '#e0f2fe', lineHeight: 1.35 }}>
+            ⚡ {quickMatchNotice}
+          </div>
+          {onDismissQuickMatchNotice && (
+            <button
+              type="button"
+              aria-label="Dismiss Quick Match notice"
+              onClick={() => onDismissQuickMatchNotice()}
+              style={{
+                minHeight: '28px',
+                padding: '3px 9px',
+                borderRadius: '5px',
+                border: `2px solid ${INK}`,
+                background: '#38bdf8',
+                color: INK,
+                fontFamily: 'inherit',
+                fontSize: '10px',
+                fontWeight: 900,
+                cursor: 'pointer',
+              }}
+            >
+              GOT IT
+            </button>
+          )}
+        </div>
+      )}
 
       {!inRoom && hostLostRoomCode && (
         <div
@@ -258,6 +360,328 @@ export function MultiplayerLobby({
       >
         {!inRoom ? (
           <>
+            {/* Top Hero Strip: 1-Click Quick Match */}
+            <div
+              data-testid="quick-match-card"
+              style={{
+                gridColumn: '1 / -1',
+                background: 'linear-gradient(135deg, rgba(16, 30, 48, 0.96) 0%, rgba(18, 24, 33, 0.96) 100%)',
+                border: `3px solid ${INK}`,
+                boxShadow: `6px 6px 0 ${INK}`,
+                borderRadius: '10px',
+                padding: vp.isPortrait ? '14px' : '14px 18px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0, flex: '1 1 220px' }}>
+                <div style={{ fontSize: '16px', fontWeight: 900, letterSpacing: '0.1em', color: '#ffd22b' }}>
+                  ⚡ QUICK MATCH
+                </div>
+                <div style={{ fontSize: '11.5px', fontWeight: 800, color: '#e2e8f0', letterSpacing: '0.04em' }}>
+                  {!lobbiesLoadedOnce && loadingLobbies
+                    ? 'CHECKING LIVE LOBBIES...'
+                    : openRoomCount > 0
+                      ? `${openRoomCount} OPEN PUBLIC ${openRoomCount === 1 ? 'ROOM' : 'ROOMS'} READY`
+                      : 'NO OPEN ROOMS YET — CLICK TO HOST A PUBLIC GRID'}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="lobby-quick-match-btn"
+                disabled={quickMatching}
+                onClick={() => onQuickMatch?.(publicLobbies)}
+                style={{
+                  ...cardStyle,
+                  background: quickMatching ? '#94a3b8' : '#ffd22b',
+                  color: INK,
+                  padding: '12px 22px',
+                  minHeight: '44px',
+                  fontFamily: 'inherit',
+                  fontSize: '14.5px',
+                  fontWeight: 900,
+                  letterSpacing: '0.09em',
+                  cursor: quickMatching ? 'wait' : 'pointer',
+                  opacity: quickMatching ? 0.85 : 1,
+                }}
+              >
+                <span style={{ ...unskewStyle, display: 'inline-block' }}>
+                  {quickMatching ? 'MATCHING...' : '⚡ QUICK MATCH'}
+                </span>
+              </button>
+            </div>
+
+            {/* Live Open Public Rooms Browser */}
+            <div
+              data-testid="public-lobby-browser"
+              style={{
+                gridColumn: '1 / -1',
+                background: 'rgba(18, 24, 33, 0.92)',
+                border: `3px solid ${INK}`,
+                boxShadow: `6px 6px 0 ${INK}`,
+                borderRadius: '10px',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  background: '#0f141b',
+                  borderBottom: `2.5px solid ${INK}`,
+                  padding: '9px 14px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '10px',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span style={{ fontSize: '11.5px', fontWeight: 900, letterSpacing: '0.12em', color: '#e2e8f0' }}>
+                  OPEN PUBLIC ROOMS ({publicLobbies.length})
+                </span>
+                <button
+                  type="button"
+                  data-testid="public-lobby-refresh-btn"
+                  disabled={loadingLobbies}
+                  onClick={() => refreshPublicLobbies({ silent: false })}
+                  style={{
+                    minHeight: '30px',
+                    padding: '4px 10px',
+                    borderRadius: '5px',
+                    border: `2px solid ${INK}`,
+                    background: '#38bdf8',
+                    color: INK,
+                    fontFamily: 'inherit',
+                    fontSize: '10px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                    cursor: loadingLobbies ? 'wait' : 'pointer',
+                    opacity: loadingLobbies ? 0.75 : 1,
+                  }}
+                >
+                  {loadingLobbies ? 'REFRESHING...' : '↻ REFRESH'}
+                </button>
+              </div>
+
+              <div style={{ padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {lobbiesError && (
+                  <div
+                    style={{
+                      background: '#2b1c15',
+                      border: '2px solid #f59e0b',
+                      borderRadius: '6px',
+                      padding: '8px 10px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      flexWrap: 'wrap',
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      color: '#fef3c7',
+                    }}
+                  >
+                    <span>{lobbiesError}</span>
+                    <button
+                      type="button"
+                      onClick={() => refreshPublicLobbies({ silent: false })}
+                      style={{
+                        minHeight: '28px',
+                        padding: '3px 9px',
+                        borderRadius: '4px',
+                        border: `2px solid ${INK}`,
+                        background: '#fbbf24',
+                        color: INK,
+                        fontFamily: 'inherit',
+                        fontSize: '10px',
+                        fontWeight: 900,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      RETRY
+                    </button>
+                  </div>
+                )}
+
+                {!lobbiesLoadedOnce && loadingLobbies ? (
+                  <div style={{ padding: '14px 8px', textAlign: 'center', fontSize: '12px', fontWeight: 800, color: '#9fb0c4' }}>
+                    Scanning live Silverstone lobbies...
+                  </div>
+                ) : publicLobbies.length === 0 ? (
+                  <div style={{ padding: '14px 8px', textAlign: 'center', fontSize: '12px', fontWeight: 800, color: '#cbd5e1', lineHeight: 1.4 }}>
+                    No open public lobbies right now. Hit <strong style={{ color: '#ffd22b' }}>⚡ QUICK MATCH</strong> or create a <strong style={{ color: '#22c55e' }}>PUBLIC</strong> lobby below!
+                  </div>
+                ) : (
+                  publicLobbies.map((room) => {
+                    const tp = getTeamPalette(room.hostTeamId);
+                    const count = Number.isFinite(room.playerCount) ? room.playerCount : 1;
+                    const max = Number.isFinite(room.maxPlayers) ? room.maxPlayers : 8;
+                    const isFull = count >= max;
+                    const isRealistic = room.physicsMode === 'realistic';
+                    const aiLabel = room.fillWithAi !== false
+                      ? `${String(room.difficulty || 'pro').toUpperCase()} AI`
+                      : 'HUMANS ONLY';
+                    return (
+                      <div
+                        key={room.roomCode}
+                        data-testid="public-lobby-row"
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '10px',
+                          flexWrap: 'wrap',
+                          padding: '9px 11px',
+                          borderRadius: '7px',
+                          background: '#1a2330',
+                          border: `2px solid ${INK}`,
+                          minWidth: 0,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: '1 1 200px', minWidth: 0 }}>
+                          <span
+                            style={{
+                              width: '6px',
+                              height: '36px',
+                              borderRadius: '3px',
+                              background: tp.primary,
+                              border: `1.5px solid ${INK}`,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                              <span
+                                style={{
+                                  fontSize: '13.5px',
+                                  fontWeight: 900,
+                                  color: '#ffffff',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                  maxWidth: '100%',
+                                }}
+                              >
+                                {room.hostName || 'Driver'}
+                              </span>
+                              <span
+                                style={{
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                                  background: '#0f141b',
+                                  color: '#ffd22b',
+                                  border: '1.5px solid #334155',
+                                  borderRadius: '4px',
+                                  padding: '1px 7px',
+                                  fontSize: '11px',
+                                  fontWeight: 900,
+                                  letterSpacing: '0.08em',
+                                }}
+                              >
+                                {room.roomCode}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', marginTop: '4px' }}>
+                              <span
+                                style={{
+                                  background: '#0f141b',
+                                  color: '#cbd5e1',
+                                  borderRadius: '4px',
+                                  padding: '2px 6px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 900,
+                                  letterSpacing: '0.05em',
+                                }}
+                              >
+                                SILVERSTONE
+                              </span>
+                              <span
+                                style={{
+                                  background: isRealistic ? '#f59e0b' : '#22c55e',
+                                  color: INK,
+                                  borderRadius: '4px',
+                                  padding: '2px 6px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 900,
+                                  letterSpacing: '0.05em',
+                                }}
+                              >
+                                {isRealistic ? 'REALISTIC SIM' : 'ARCADE'}
+                              </span>
+                              <span
+                                style={{
+                                  background: '#0f141b',
+                                  color: '#e2e8f0',
+                                  borderRadius: '4px',
+                                  padding: '2px 6px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 900,
+                                }}
+                              >
+                                {room.totalLaps ?? 5}L
+                              </span>
+                              <span
+                                style={{
+                                  background: '#0f141b',
+                                  color: '#9fb0c4',
+                                  borderRadius: '4px',
+                                  padding: '2px 6px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 900,
+                                }}
+                              >
+                                {aiLabel}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0, marginLeft: 'auto' }}>
+                          <span
+                            style={{
+                              background: '#0f141b',
+                              color: isFull ? '#f87171' : '#e2e8f0',
+                              border: `1.5px solid ${INK}`,
+                              borderRadius: '5px',
+                              padding: '4px 8px',
+                              fontSize: '11px',
+                              fontWeight: 900,
+                              letterSpacing: '0.05em',
+                            }}
+                          >
+                            {count} / {max}
+                          </span>
+                          <button
+                            type="button"
+                            data-testid="public-lobby-join-btn"
+                            disabled={isFull}
+                            onClick={() => onJoinLobby?.(room.roomCode)}
+                            style={{
+                              minHeight: '38px',
+                              minWidth: '74px',
+                              padding: '6px 14px',
+                              borderRadius: '6px',
+                              border: `2px solid ${INK}`,
+                              background: isFull ? '#475569' : '#22c55e',
+                              color: isFull ? '#cbd5e1' : INK,
+                              fontFamily: 'inherit',
+                              fontSize: '12px',
+                              fontWeight: 900,
+                              letterSpacing: '0.08em',
+                              cursor: isFull ? 'not-allowed' : 'pointer',
+                            }}
+                          >
+                            {isFull ? 'FULL' : 'JOIN'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
             {/* Driver Identity + Host */}
             <div
               style={{
@@ -295,8 +719,54 @@ export function MultiplayerLobby({
                 />
               </label>
 
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <span style={{ fontSize: '10.5px', fontWeight: 900, color: '#9fb0c4' }}>
+                  LOBBY VISIBILITY
+                </span>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                  <button
+                    type="button"
+                    data-testid="lobby-visibility-public"
+                    onClick={() => onCreatePublicLobbyChange?.(true)}
+                    style={{
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${createPublicLobby ? '#22c55e' : INK}`,
+                      background: createPublicLobby ? '#22c55e' : '#222c38',
+                      color: createPublicLobby ? INK : '#e2e8f0',
+                      fontFamily: 'inherit',
+                      fontSize: '11px',
+                      fontWeight: 900,
+                      letterSpacing: '0.06em',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🌐 PUBLIC
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="lobby-visibility-private"
+                    onClick={() => onCreatePublicLobbyChange?.(false)}
+                    style={{
+                      minHeight: '36px',
+                      borderRadius: '6px',
+                      border: `2px solid ${!createPublicLobby ? '#38bdf8' : INK}`,
+                      background: !createPublicLobby ? '#38bdf8' : '#222c38',
+                      color: !createPublicLobby ? INK : '#e2e8f0',
+                      fontFamily: 'inherit',
+                      fontSize: '11px',
+                      fontWeight: 900,
+                      letterSpacing: '0.06em',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    🔒 PRIVATE
+                  </button>
+                </div>
+              </div>
+
               <div style={{ fontSize: '10px', color: '#cbd5e1', lineHeight: 1.35, fontWeight: 700 }}>
-                Your browser hosts the 22-car Silverstone physics over WebRTC (zero servers required!). Share the room code or invite link for up to 8 friends.
+                Your browser hosts the 22-car Silverstone physics via the low-latency Edge Relay. Public rooms list in Quick Match; Private rooms join by code or invite link (up to 8 players).
               </div>
 
               <button
@@ -655,6 +1125,25 @@ export function MultiplayerLobby({
                       <option value="chaos">CHAOS AI</option>
                     </select>
                   </div>
+                  <button
+                    type="button"
+                    data-testid="lobby-host-public-toggle"
+                    onClick={() => onUpdateConfig?.({ isPublic: !cfg.isPublic })}
+                    style={{
+                      minHeight: '34px',
+                      borderRadius: '5px',
+                      border: `2px solid ${cfg.isPublic ? '#22c55e' : INK}`,
+                      background: cfg.isPublic ? '#22c55e' : '#222c38',
+                      color: cfg.isPublic ? INK : '#e2e8f0',
+                      fontFamily: 'inherit',
+                      fontSize: '10px',
+                      fontWeight: 900,
+                      letterSpacing: '0.06em',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {cfg.isPublic ? '🌐 PUBLIC DIRECTORY: ON' : '🔒 PUBLIC DIRECTORY: OFF'}
+                  </button>
                 </>
               )}
 

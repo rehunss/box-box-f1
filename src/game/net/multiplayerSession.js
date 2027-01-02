@@ -13,6 +13,7 @@ export const MAX_MULTIPLAYER_HUMANS = 8;
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const VALID_COMPOUNDS = new Set(['soft', 'medium', 'hard']);
 const VALID_DIFFICULTIES = new Set(['rookie', 'pro', 'chaos']);
+const VALID_PHYSICS_MODES = new Set(['arcade', 'realistic']);
 
 const INPUT_INTERVAL_MS = 1000 / 30;
 const SNAPSHOT_INTERVAL_MS = 1000 / 15;
@@ -58,6 +59,10 @@ function sanitizeDriverSlot(slot, fallback = 1) {
 
 function sanitizeDifficulty(diff, fallback = 'pro') {
   return VALID_DIFFICULTIES.has(diff) ? diff : fallback;
+}
+
+function sanitizePhysicsMode(mode, fallback = 'arcade') {
+  return VALID_PHYSICS_MODES.has(mode) ? mode : fallback;
 }
 
 function clamp(value, min, max) {
@@ -201,6 +206,8 @@ export function createMultiplayerSession({
   teamId = 'ferrari',
   driverSlot = 1,
   compound = 'soft',
+  isPublic = false,
+  physicsMode = 'arcade',
   transportFactory,
   iceServers,
   relayUrl,
@@ -239,6 +246,8 @@ export function createMultiplayerSession({
       totalLaps: 5,
       difficulty: 'pro',
       fillWithAi: true,
+      physicsMode: sanitizePhysicsMode(physicsMode, 'arcade'),
+      isPublic: Boolean(isPublic),
     },
     network: {
       connectionState: isHost ? 'connected' : 'connecting',
@@ -372,6 +381,8 @@ export function createMultiplayerSession({
         totalLaps: Math.round(clamp(packet.config.totalLaps ?? lobby.config.totalLaps, 1, 20)),
         difficulty: sanitizeDifficulty(packet.config.difficulty, lobby.config.difficulty),
         fillWithAi: packet.config.fillWithAi !== undefined ? Boolean(packet.config.fillWithAi) : lobby.config.fillWithAi,
+        physicsMode: sanitizePhysicsMode(packet.config.physicsMode, lobby.config.physicsMode),
+        isPublic: packet.config.isPublic !== undefined ? Boolean(packet.config.isPublic) : lobby.config.isPublic,
       };
     }
     lobby.players = packet.players.slice(0, MAX_MULTIPLAYER_HUMANS).map((p) => ({
@@ -830,6 +841,12 @@ export function createMultiplayerSession({
       }
       if (partial.fillWithAi !== undefined) {
         lobby.config.fillWithAi = Boolean(partial.fillWithAi);
+      }
+      if (partial.physicsMode !== undefined) {
+        lobby.config.physicsMode = sanitizePhysicsMode(partial.physicsMode, lobby.config.physicsMode);
+      }
+      if (partial.isPublic !== undefined) {
+        lobby.config.isPublic = Boolean(partial.isPublic);
       }
       broadcastLobby();
       notifyLobbyChange();

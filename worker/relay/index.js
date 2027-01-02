@@ -3,7 +3,7 @@
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
   'access-control-allow-headers': 'content-type',
 };
 
@@ -30,6 +30,11 @@ const LEADERBOARD_BOUNDS = {
   pit: { min: 1.5, max: 15.0 },
 };
 const SUBMIT_COOLDOWN_MS = 10_000;
+const PUBLIC_LOBBY_TTL_MS = 45_000;
+const MAX_PUBLIC_LOBBIES_LIST = 30;
+const VALID_ROOM_CODE_RE = /^[A-Z0-9-]{4,12}$/;
+const VALID_DIFFICULTIES = new Set(['rookie', 'pro', 'chaos']);
+const VALID_LOBBY_STATUSES = new Set(['lobby', 'racing']);
 const PROFANITY_RE = /\b(fuck(?:ing|ed|er|s)?|shit(?:ty|s)?|bitch(?:es)?|asshole|bastard|cunt|dick(?:head)?|pussy|whore|slut|faggot|fag|nigger|nigga|retard(?:ed)?|kike|chink|spic|tranny|nazi|hitler|porn|cock|twat|wanker|anjing|bangsat|kontol|memek|ngentot|jancok|bajingan|tolol|goblok)\b/gi;
 
 function sanitizeDriverName(raw) {
@@ -325,6 +330,28 @@ export class GlobalHubDO {
       CREATE INDEX IF NOT EXISTS idx_lb_rank
       ON leaderboard(track, mode, type, time_ms ASC)
     `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS public_lobbies (
+        room_code TEXT PRIMARY KEY,
+        host_name TEXT NOT NULL,
+        host_team_id TEXT NOT NULL,
+        host_token TEXT NOT NULL,
+        track TEXT NOT NULL,
+        physics_mode TEXT NOT NULL,
+        difficulty TEXT NOT NULL,
+        total_laps INTEGER NOT NULL,
+        fill_with_ai INTEGER NOT NULL,
+        player_count INTEGER NOT NULL,
+        max_players INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      )
+    `);
+    sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_public_lobbies_active
+      ON public_lobbies(status, expires_at DESC)
+    `);
     this._schemaReady = true;
   }
 
@@ -352,15 +379,285 @@ export class GlobalHubDO {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    if (request.method === 'GET') {
-      return this._handleGetLeaderboard(request);
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+
+    if (pathname === '/leaderboard' || pathname === '/leaderboard/') {
+      if (request.method === 'GET') {
+        return this._handleGetLeaderboard(request);
+      }
+      if (request.method === 'POST') {
+        return this._handlePostLeaderboard(request);
+      }
+      return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
     }
 
-    if (request.method === 'POST') {
-      return this._handlePostLeaderboard(request);
+    if (pathname === '/lobbies' || pathname === '/lobbies/') {
+      if (request.method === 'GET') {
+        return this._handleGetLobbies(request);
+      }
+      return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
     }
 
-    return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+    if (pathname === '/lobbies/heartbeat' || pathname === '/lobbies/heartbeat/') {
+      if (request.method === 'POST') {
+        return this._handleHeartbeatLobby(request);
+      }
+      return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+    }
+
+    const closeMatch = pathname.match(/^\/lobbies\/([^/]+)\/close\/?$/);
+    if (closeMatch) {
+      if (request.method === 'POST') {
+        return this._handleDeleteLobby(request, decodeURIComponent(closeMatch[1]));
+      }
+      return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+    }
+
+    const lobbyMatch = pathname.match(/^\/lobbies\/([^/]+)\/?$/);
+    if (lobbyMatch) {
+      if (request.method === 'DELETE') {
+        return this._handleDeleteLobby(request, decodeURIComponent(lobbyMatch[1]));
+      }
+      return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+    }
+
+    return jsonResponse({ ok: false, error: 'Not found' }, 404);
+  }
+
+  _handleGetLobbies(request) {
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    sql.exec('DELETE FROM public_lobbies WHERE expires_at <= ?', now);
+
+    const url = new URL(request.url);
+    const rawTrack = (url.searchParams.get('track') || '').trim().toLowerCase();
+    const track = VALID_TRACKS.has(rawTrack) ? rawTrack : null;
+    const rawMode = (url.searchParams.get('mode') || '').trim().toLowerCase();
+    const mode = VALID_MODES.has(rawMode) ? rawMode : null;
+    const rawIncludeFull = (url.searchParams.get('includeFull') || '').trim().toLowerCase();
+    const excludeFull = rawIncludeFull === 'false' || rawIncludeFull === '0';
+
+    const whereClauses = ["status = 'lobby'", 'expires_at > ?'];
+    const params = [now];
+
+    if (track) {
+      whereClauses.push('track = ?');
+      params.push(track);
+    }
+    if (mode) {
+      whereClauses.push('physics_mode = ?');
+      params.push(mode);
+    }
+    if (excludeFull) {
+      whereClauses.push('player_count < max_players');
+    }
+
+    params.push(MAX_PUBLIC_LOBBIES_LIST);
+
+    const rows = sql.exec(
+      `SELECT room_code, host_name, host_team_id, track, physics_mode, difficulty,
+              total_laps, fill_with_ai, player_count, max_players, status,
+              updated_at, expires_at
+       FROM public_lobbies
+       WHERE ${whereClauses.join(' AND ')}
+       ORDER BY (CASE WHEN player_count < max_players THEN 1 ELSE 0 END) DESC,
+                player_count DESC,
+                updated_at DESC
+       LIMIT ?`,
+      ...params,
+    ).toArray();
+
+    const lobbies = rows.map((row) => ({
+      roomCode: row.room_code,
+      hostName: row.host_name,
+      hostTeamId: row.host_team_id,
+      track: row.track,
+      physicsMode: row.physics_mode,
+      difficulty: row.difficulty,
+      totalLaps: Number(row.total_laps),
+      fillWithAi: Boolean(row.fill_with_ai),
+      playerCount: Number(row.player_count),
+      maxPlayers: Number(row.max_players),
+      status: row.status,
+      updatedAt: Number(row.updated_at),
+      expiresAt: Number(row.expires_at),
+    }));
+
+    return jsonResponse({
+      ok: true,
+      count: lobbies.length,
+      serverTime: now,
+      lobbies,
+    });
+  }
+
+  async _handleHeartbeatLobby(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON body.' }, 400);
+    }
+    if (!body || typeof body !== 'object') {
+      return jsonResponse({ ok: false, code: 'INVALID_PAYLOAD', error: 'Expected JSON object.' }, 400);
+    }
+
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    sql.exec('DELETE FROM public_lobbies WHERE expires_at <= ?', now);
+
+    const roomCode = typeof body.roomCode === 'string' ? body.roomCode.trim().toUpperCase() : '';
+    if (!VALID_ROOM_CODE_RE.test(roomCode)) {
+      return jsonResponse({ ok: false, code: 'INVALID_ROOM_CODE', error: 'Invalid room code.' }, 400);
+    }
+
+    const hostName = sanitizeDriverName(body.hostName) || 'Host';
+    const rawTeamId = typeof body.hostTeamId === 'string' ? body.hostTeamId.trim().toLowerCase() : '';
+    const hostTeamId = VALID_TEAM_IDS.has(rawTeamId) ? rawTeamId : 'ferrari';
+    const rawTrack = typeof body.track === 'string' ? body.track.trim().toLowerCase() : '';
+    const track = VALID_TRACKS.has(rawTrack) ? rawTrack : 'silverstone';
+    const rawMode = typeof body.physicsMode === 'string' ? body.physicsMode.trim().toLowerCase() : '';
+    const physicsMode = VALID_MODES.has(rawMode) ? rawMode : 'arcade';
+    const rawDifficulty = typeof body.difficulty === 'string' ? body.difficulty.trim().toLowerCase() : '';
+    const difficulty = VALID_DIFFICULTIES.has(rawDifficulty) ? rawDifficulty : 'pro';
+    const rawTotalLaps = Number(body.totalLaps);
+    const totalLaps = Number.isFinite(rawTotalLaps) ? Math.max(1, Math.min(20, Math.round(rawTotalLaps))) : 5;
+    const fillWithAi = body.fillWithAi === undefined ? true : Boolean(body.fillWithAi);
+    const rawMaxPlayers = Number(body.maxPlayers);
+    const maxPlayers = Number.isFinite(rawMaxPlayers) ? Math.max(2, Math.min(8, Math.round(rawMaxPlayers))) : 8;
+    const rawPlayerCount = Number(body.playerCount);
+    const playerCount = Number.isFinite(rawPlayerCount)
+      ? Math.max(1, Math.min(maxPlayers, Math.round(rawPlayerCount)))
+      : 1;
+    const rawStatus = typeof body.status === 'string' ? body.status.trim().toLowerCase() : '';
+    const status = VALID_LOBBY_STATUSES.has(rawStatus) ? rawStatus : 'lobby';
+    const hostToken = typeof body.hostToken === 'string' ? body.hostToken.trim().slice(0, 64) : '';
+
+    const existingRows = sql.exec(
+      `SELECT host_token, expires_at
+       FROM public_lobbies
+       WHERE room_code = ?
+       LIMIT 1`,
+      roomCode,
+    ).toArray();
+
+    if (existingRows.length > 0) {
+      const existing = existingRows[0];
+      const existingToken = typeof existing.host_token === 'string' ? existing.host_token : '';
+      if (existingToken && Number(existing.expires_at) > now && hostToken !== existingToken) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'ROOM_OWNED_BY_ANOTHER_HOST',
+            error: 'Room is owned by another host.',
+          },
+          403,
+        );
+      }
+    }
+
+    if (status === 'racing') {
+      sql.exec('DELETE FROM public_lobbies WHERE room_code = ?', roomCode);
+      return jsonResponse({ ok: true, listed: false, roomCode });
+    }
+
+    const expiresAt = now + PUBLIC_LOBBY_TTL_MS;
+    sql.exec(
+      `INSERT INTO public_lobbies (
+         room_code, host_name, host_team_id, host_token, track, physics_mode,
+         difficulty, total_laps, fill_with_ai, player_count, max_players,
+         status, updated_at, expires_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(room_code) DO UPDATE SET
+         host_name = excluded.host_name,
+         host_team_id = excluded.host_team_id,
+         host_token = excluded.host_token,
+         track = excluded.track,
+         physics_mode = excluded.physics_mode,
+         difficulty = excluded.difficulty,
+         total_laps = excluded.total_laps,
+         fill_with_ai = excluded.fill_with_ai,
+         player_count = excluded.player_count,
+         max_players = excluded.max_players,
+         status = excluded.status,
+         updated_at = excluded.updated_at,
+         expires_at = excluded.expires_at`,
+      roomCode,
+      hostName,
+      hostTeamId,
+      hostToken,
+      track,
+      physicsMode,
+      difficulty,
+      totalLaps,
+      fillWithAi ? 1 : 0,
+      playerCount,
+      maxPlayers,
+      status,
+      now,
+      expiresAt,
+    );
+
+    return jsonResponse({
+      ok: true,
+      listed: true,
+      roomCode,
+      ttlMs: PUBLIC_LOBBY_TTL_MS,
+      expiresAt,
+    });
+  }
+
+  async _handleDeleteLobby(request, rawRoomCode) {
+    const roomCode = typeof rawRoomCode === 'string' ? rawRoomCode.trim().toUpperCase() : '';
+    if (!VALID_ROOM_CODE_RE.test(roomCode)) {
+      return jsonResponse({ ok: false, code: 'INVALID_ROOM_CODE', error: 'Invalid room code.' }, 400);
+    }
+
+    const url = new URL(request.url);
+    let hostToken = (url.searchParams.get('hostToken') || '').trim().slice(0, 64);
+    if (!hostToken) {
+      try {
+        const text = await request.text();
+        if (text && text.trim()) {
+          const parsed = JSON.parse(text);
+          if (parsed && typeof parsed.hostToken === 'string') {
+            hostToken = parsed.hostToken.trim().slice(0, 64);
+          }
+        }
+      } catch {
+        // Ignore missing or non-JSON body on DELETE/POST close.
+      }
+    }
+
+    const now = Date.now();
+    const sql = this.ctx.storage.sql;
+    const existingRows = sql.exec(
+      `SELECT host_token, expires_at
+       FROM public_lobbies
+       WHERE room_code = ?
+       LIMIT 1`,
+      roomCode,
+    ).toArray();
+
+    if (existingRows.length > 0) {
+      const existing = existingRows[0];
+      const existingToken = typeof existing.host_token === 'string' ? existing.host_token : '';
+      if (existingToken && Number(existing.expires_at) > now && hostToken !== existingToken) {
+        return jsonResponse(
+          {
+            ok: false,
+            code: 'ROOM_OWNED_BY_ANOTHER_HOST',
+            error: 'Room is owned by another host.',
+          },
+          403,
+        );
+      }
+    }
+
+    sql.exec('DELETE FROM public_lobbies WHERE room_code = ?', roomCode);
+    return jsonResponse({ ok: true, deleted: true, roomCode });
   }
 
   _handleGetLeaderboard(request) {
@@ -549,10 +846,18 @@ export default {
     const pathname = url.pathname;
 
     if (pathname === '/health' || pathname === '/') {
-      return jsonResponse({ ok: true, region: 'apac', features: ['relay', 'leaderboard'] });
+      return jsonResponse({ ok: true, region: 'apac', features: ['relay', 'leaderboard', 'lobbies'] });
     }
 
-    if (pathname === '/leaderboard' || pathname === '/leaderboard/') {
+    if (
+      pathname === '/leaderboard' ||
+      pathname === '/leaderboard/' ||
+      pathname === '/lobbies' ||
+      pathname === '/lobbies/' ||
+      pathname === '/lobbies/heartbeat' ||
+      pathname === '/lobbies/heartbeat/' ||
+      /^\/lobbies\/[^/]+(?:\/close)?\/?$/.test(pathname)
+    ) {
       const id = env.GLOBAL_HUB.idFromName('global-v1');
       const stub = env.GLOBAL_HUB.get(id, { locationHint: 'apac' });
       return stub.fetch(request);
