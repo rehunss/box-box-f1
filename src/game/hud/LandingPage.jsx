@@ -19,6 +19,8 @@ export function LandingPage({
   onOpenSupport,
   onOpenInfo,
   onOpenLeaderboard,
+  onOpenTrophies,
+  unlockedTrophyCount = 0,
 }) {
   const palette = getTeamPalette(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -232,7 +234,7 @@ export function LandingPage({
         </nav>
       </div>
 
-      {/* Subtle corner Support + Feedback + Info pills (clear of logo and 4 actions) */}
+      {/* Subtle corner Trophies + Ranks + Info + Support + Feedback pills (clear of logo and 4 actions) */}
       <div
         data-testid="landing-corner-actions"
         style={{
@@ -242,13 +244,15 @@ export function LandingPage({
                 top: `calc(${padY} + env(safe-area-inset-top, 0px))`,
                 flexDirection: 'column',
                 alignItems: 'flex-end',
-                gap: '5px',
+                gap: '4px',
               }
             : {
                 bottom: `calc(${padY} + env(safe-area-inset-bottom, 0px))`,
                 flexDirection: 'row',
                 alignItems: 'center',
                 gap: '8px',
+                flexWrap: 'wrap',
+                justifyContent: 'flex-end',
               }),
           right: `calc(${padX} + env(safe-area-inset-right, 0px))`,
           zIndex: 15,
@@ -258,18 +262,59 @@ export function LandingPage({
       >
         <button
           type="button"
+          data-testid="landing-trophies-btn"
+          onClick={() => onOpenTrophies && onOpenTrophies()}
+          style={{
+            minHeight: isPortrait ? '26px' : '34px',
+            padding: isPortrait ? '3px 9px' : '6px 13px',
+            borderRadius: '18px',
+            border: '1.5px solid #22c55e',
+            background: 'rgba(15, 22, 32, 0.84)',
+            backdropFilter: 'blur(8px)',
+            color: '#86efac',
+            fontFamily: 'inherit',
+            fontSize: isPortrait ? '9px' : '10.5px',
+            fontWeight: 900,
+            letterSpacing: '0.08em',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '5px',
+          }}
+        >
+          <span>🏅 TROPHIES</span>
+          {unlockedTrophyCount > 0 && (
+            <span
+              style={{
+                padding: '0 5px',
+                borderRadius: '10px',
+                background: '#22c55e',
+                color: INK,
+                fontSize: isPortrait ? '8px' : '9px',
+                fontWeight: 900,
+                lineHeight: '14px',
+              }}
+            >
+              {unlockedTrophyCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           data-testid="landing-leaderboard-btn"
           onClick={() => onOpenLeaderboard && onOpenLeaderboard()}
           style={{
-            minHeight: isPortrait ? '28px' : '34px',
-            padding: isPortrait ? '4px 10px' : '6px 13px',
+            minHeight: isPortrait ? '26px' : '34px',
+            padding: isPortrait ? '3px 9px' : '6px 13px',
             borderRadius: '18px',
             border: '1.5px solid #f5c842',
             background: 'rgba(15, 22, 32, 0.84)',
             backdropFilter: 'blur(8px)',
             color: '#f5c842',
             fontFamily: 'inherit',
-            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontSize: isPortrait ? '9px' : '10.5px',
             fontWeight: 900,
             letterSpacing: '0.09em',
             cursor: 'pointer',
@@ -284,15 +329,15 @@ export function LandingPage({
           data-testid="landing-info-btn"
           onClick={() => onOpenInfo && onOpenInfo()}
           style={{
-            minHeight: isPortrait ? '28px' : '34px',
-            padding: isPortrait ? '4px 10px' : '6px 12px',
+            minHeight: isPortrait ? '26px' : '34px',
+            padding: isPortrait ? '3px 9px' : '6px 12px',
             borderRadius: '18px',
             border: '1.5px solid rgba(56, 189, 248, 0.45)',
             background: 'rgba(15, 22, 32, 0.78)',
             backdropFilter: 'blur(8px)',
             color: '#38bdf8',
             fontFamily: 'inherit',
-            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontSize: isPortrait ? '9px' : '10.5px',
             fontWeight: 900,
             letterSpacing: '0.09em',
             cursor: 'pointer',
@@ -307,15 +352,15 @@ export function LandingPage({
           data-testid="landing-support-btn"
           onClick={() => onOpenSupport && onOpenSupport()}
           style={{
-            minHeight: isPortrait ? '28px' : '34px',
-            padding: isPortrait ? '4px 10px' : '6px 13px',
+            minHeight: isPortrait ? '26px' : '34px',
+            padding: isPortrait ? '3px 9px' : '6px 13px',
             borderRadius: '18px',
             border: '1.5px solid rgba(255, 221, 0, 0.55)',
             background: 'rgba(15, 22, 32, 0.82)',
             backdropFilter: 'blur(8px)',
             color: '#ffdd00',
             fontFamily: 'inherit',
-            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontSize: isPortrait ? '9px' : '10.5px',
             fontWeight: 900,
             letterSpacing: '0.09em',
             cursor: 'pointer',
@@ -330,15 +375,15 @@ export function LandingPage({
           data-testid="landing-feedback-btn"
           onClick={() => onOpenFeedback && onOpenFeedback()}
           style={{
-            minHeight: isPortrait ? '28px' : '34px',
-            padding: isPortrait ? '4px 10px' : '6px 13px',
+            minHeight: isPortrait ? '26px' : '34px',
+            padding: isPortrait ? '3px 9px' : '6px 13px',
             borderRadius: '18px',
             border: '1.5px solid rgba(255, 255, 255, 0.22)',
             background: 'rgba(15, 22, 32, 0.78)',
             backdropFilter: 'blur(8px)',
             color: '#f8fafc',
             fontFamily: 'inherit',
-            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontSize: isPortrait ? '9px' : '10.5px',
             fontWeight: 900,
             letterSpacing: '0.09em',
             cursor: 'pointer',

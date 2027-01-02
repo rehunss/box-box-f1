@@ -22,6 +22,7 @@ function createNoopEngine(initialMuted = false, initialVolumes = {}) {
     playGearShift() {},
     playRadioSquelch() {},
     playPassByWhoosh() {},
+    playAchievementChime() {},
     setMuted(next) {
       muted = Boolean(next);
     },
@@ -599,6 +600,42 @@ export function createSoundEngine({
     src.stop(now + 0.3);
   }
 
+  function playAchievementChime() {
+    if (disposed || muted || !ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime;
+    // Crisp upbeat 3-note F1 broadcast synth triad (triangle + soft sine arpeggio)
+    const notes = [523.25, 659.25, 783.99]; // C5 -> E5 -> G5
+    for (let i = 0; i < notes.length; i += 1) {
+      const t0 = now + i * 0.085;
+      const dur = i === notes.length - 1 ? 0.34 : 0.19;
+      const freq = notes[i];
+
+      const tri = ctx.createOscillator();
+      const triGain = ctx.createGain();
+      tri.type = 'triangle';
+      tri.frequency.setValueAtTime(freq, t0);
+      triGain.gain.setValueAtTime(0.001, t0);
+      triGain.gain.linearRampToValueAtTime(0.14, t0 + 0.015);
+      triGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      tri.connect(triGain);
+      triGain.connect(sfxBus);
+      tri.start(t0);
+      tri.stop(t0 + dur + 0.02);
+
+      const sine = ctx.createOscillator();
+      const sineGain = ctx.createGain();
+      sine.type = 'sine';
+      sine.frequency.setValueAtTime(freq * 2, t0);
+      sineGain.gain.setValueAtTime(0.001, t0);
+      sineGain.gain.linearRampToValueAtTime(0.055, t0 + 0.012);
+      sineGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur * 0.85);
+      sine.connect(sineGain);
+      sineGain.connect(sfxBus);
+      sine.start(t0);
+      sine.stop(t0 + dur + 0.02);
+    }
+  }
+
   return {
     unlock,
     updateTelemetry,
@@ -608,6 +645,7 @@ export function createSoundEngine({
     playGearShift,
     playRadioSquelch,
     playPassByWhoosh,
+    playAchievementChime,
     setMuted,
     isMuted,
     setVolume,

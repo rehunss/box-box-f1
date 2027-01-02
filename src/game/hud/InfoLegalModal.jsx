@@ -7,6 +7,7 @@ import {
 } from '../ads/adService.js';
 import { clearAllGhosts } from '../sim/ghostRecorder.js';
 import { clearAllLapDeltaTraces } from '../sim/lapDelta.js';
+import { resetAchievements } from '../sim/achievements.js';
 import { HUD_FONT, INK, SETTINGS_THEME, cardStyle, unskewStyle } from './hudTheme.js';
 
 const TABS = [
@@ -15,7 +16,7 @@ const TABS = [
   { id: 'privacy', label: 'PRIVACY & COOKIES' },
 ];
 
-export function InfoLegalModal({ open = false, onClose }) {
+export function InfoLegalModal({ open = false, onClose, onDataCleared }) {
   const [tab, setTab] = useState('rules');
   const [consent, setConsent] = useState(() => loadAdConsent());
   const [dataCleared, setDataCleared] = useState(false);
@@ -49,6 +50,8 @@ export function InfoLegalModal({ open = false, onClose }) {
     clearAllLocalGameData();
     clearAllGhosts();
     clearAllLapDeltaTraces();
+    resetAchievements();
+    onDataCleared?.();
     setConsent(loadAdConsent());
     setDataCleared(true);
   };

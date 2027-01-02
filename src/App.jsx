@@ -33,7 +33,17 @@ import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
 import { SupportModal } from './game/hud/SupportModal.jsx';
 import { InfoLegalModal } from './game/hud/InfoLegalModal.jsx';
 import { LeaderboardModal } from './game/hud/LeaderboardModal.jsx';
+import { TrophyRoomModal } from './game/hud/TrophyRoomModal.jsx';
+import { AchievementToast } from './game/hud/AchievementToast.jsx';
 import { PrivacyConsentGate } from './game/hud/PrivacyConsentGate.jsx';
+import {
+  ACHIEVEMENTS,
+  equipDriverBadge,
+  evaluateRaceAchievements,
+  getEquippedBadge,
+  loadAchievementState,
+  saveAchievementState,
+} from './game/sim/achievements.js';
 import { loadPrivacyAccepted } from './game/ads/adService.js';
 import {
   createLobbyHostToken,
@@ -60,6 +70,7 @@ import {
 } from './game/share/shareCardRenderer.js';
 
 const TOAST_DURATION_MS = 2800;
+const ACHIEVEMENT_TOAST_DURATION_MS = 4000;
 const MAX_VISIBLE_TOASTS = 2;
 
 const INITIAL_HUD = {
@@ -520,7 +531,10 @@ export function App() {
   const [supportOpen, setSupportOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [leaderboardOpen, setLeaderboardOpen] = useState(false);
+  const [trophyOpen, setTrophyOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(() => !loadPrivacyAccepted());
+  const [achievementState, setAchievementState] = useState(() => loadAchievementState());
+  const [achievementToastQueue, setAchievementToastQueue] = useState([]);
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
   const [teamId, setTeamId] = useState('ferrari');
@@ -584,12 +598,17 @@ export function App() {
   const teamIdRef = useRef(teamId);
   const playerNameRef = useRef(playerName);
   const rivalChallengeRef = useRef(rivalChallenge);
+  const achievementStateRef = useRef(achievementState);
+  const lastAchLapRef = useRef(1);
+  const lastAchStrikesRef = useRef(0);
+  const lastAchRadioCountRef = useRef(0);
   pausedRef.current = paused;
   screenRef.current = screen;
   settingsRef.current = settings;
   teamIdRef.current = teamId;
   playerNameRef.current = playerName;
   rivalChallengeRef.current = rivalChallenge;
+  achievementStateRef.current = achievementState;
 
   const handleDismissRivalChallenge = useCallback(() => {
     setRivalChallenge(null);
@@ -725,7 +744,30 @@ export function App() {
     lastRadioIdRef.current = null;
     lastLightsOnRef.current = 0;
     lastCornerResultsRef.current = [null, null, null, null];
+    lastAchLapRef.current = 1;
+    lastAchStrikesRef.current = 0;
+    lastAchRadioCountRef.current = 0;
     radioDirectorRef.current?.reset();
+  }, []);
+
+  const applyAchievementEval = useCallback((evalArgs) => {
+    const res = evaluateRaceAchievements(evalArgs);
+    if (res?.state) {
+      achievementStateRef.current = res.state;
+      setAchievementState(res.state);
+    }
+    if (Array.isArray(res?.newlyUnlocked) && res.newlyUnlocked.length > 0) {
+      setAchievementToastQueue((prev) => [...prev, ...res.newlyUnlocked]);
+      soundEngineRef.current?.playAchievementChime?.();
+    }
+  }, []);
+
+  const handleEquipBadge = useCallback((badgeId) => {
+    const next = equipDriverBadge(badgeId, achievementStateRef.current);
+    if (next) {
+      achievementStateRef.current = next;
+      setAchievementState(next);
+    }
   }, []);
 
   const handleCameraCycle = useCallback(() => {
@@ -1213,6 +1255,54 @@ export function App() {
         radioHistory,
         newRecords: saved?.newRecords ?? {},
       });
+
+      const bestLap = snapshot.bestLapTime ?? playerRow?.bestLapTime ?? null;
+      const challengeLap = rivalChallengeRef.current?.lapSec;
+      const rivalBeaten =
+        Number.isFinite(challengeLap) &&
+        Number.isFinite(bestLap) &&
+        bestLap < challengeLap;
+      const ghostBeaten = Boolean(snapshot.events?.some((e) => e?.type === 'ghostBeaten'));
+      const radioCount = Math.max(snapshot.playerStats?.radioCount ?? 0, radioHistory.length);
+      applyAchievementEval({
+        snapshot,
+        events: snapshot.events ?? [],
+        raceMode,
+        trackId: snapshot.trackId || 'silverstone',
+        weatherMode: settingsRef.current?.weatherMode || snapshot.weatherMode || 'dry',
+        rivalBeaten,
+        ghostBeaten,
+        isRaceFinish: true,
+        radioCount,
+      });
+    } else if (raceMode !== 'tutorial' && snapshot?.racePhase !== 'finished') {
+      const hasEvents = Array.isArray(snapshot?.events) && snapshot.events.length > 0;
+      const curLap = snapshot?.lap ?? 1;
+      const curStrikes = snapshot?.trackLimits?.strikes ?? 0;
+      const curRadioCount = Math.max(
+        snapshot?.playerStats?.radioCount ?? 0,
+        radioDirectorRef.current?.getHistory?.()?.length ?? 0,
+      );
+      const lapChanged = curLap !== lastAchLapRef.current;
+      const strikesChanged = curStrikes !== lastAchStrikesRef.current;
+      const radioChanged = curRadioCount !== lastAchRadioCountRef.current;
+      const highSpeed = (snapshot?.speedKmh ?? 0) >= 340;
+      if (hasEvents || lapChanged || strikesChanged || radioChanged || highSpeed) {
+        lastAchLapRef.current = curLap;
+        lastAchStrikesRef.current = curStrikes;
+        lastAchRadioCountRef.current = curRadioCount;
+        applyAchievementEval({
+          snapshot,
+          events: snapshot?.events ?? [],
+          raceMode,
+          trackId: snapshot?.trackId || 'silverstone',
+          weatherMode: settingsRef.current?.weatherMode || snapshot?.weatherMode || 'dry',
+          rivalBeaten: false,
+          ghostBeaten: Boolean(snapshot?.events?.some((e) => e?.type === 'ghostBeaten')),
+          isRaceFinish: false,
+          radioCount: curRadioCount,
+        });
+      }
     }
 
     // Input source + DualSense adaptive triggers + rumble haptics
@@ -1314,7 +1404,15 @@ export function App() {
         });
       }
     }
-  }, [raceMode]);
+  }, [raceMode, applyAchievementEval]);
+
+  useEffect(() => {
+    if (achievementToastQueue.length === 0) return undefined;
+    const timer = window.setTimeout(() => {
+      setAchievementToastQueue((prev) => prev.slice(1));
+    }, ACHIEVEMENT_TOAST_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [achievementToastQueue]);
 
   useEffect(() => {
     if (toasts.length === 0) return undefined;
@@ -1352,10 +1450,47 @@ export function App() {
             radioHistory: opts.radioHistory ?? radioDirectorRef.current?.getHistory?.() ?? [],
             rivalChallenge:
               opts.rivalChallenge !== undefined ? opts.rivalChallenge : rivalChallengeRef.current,
-            equippedBadge: opts.equippedBadge ?? null,
+            equippedBadge:
+              opts.equippedBadge !== undefined
+                ? opts.equippedBadge
+                : getEquippedBadge(achievementStateRef.current),
           });
           const canvas = renderRaceShareCardCanvas(model);
           return canvas ? canvas.toDataURL('image/png') : null;
+        },
+        unlockDemoAchievements() {
+          const sampleIds = [
+            'simply-lovely',
+            'lights-out-legend',
+            'sub-2s-royalty',
+            'ghost-buster',
+          ];
+          const base = loadAchievementState();
+          const nowIso = new Date().toISOString();
+          const nextUnlocked = { ...(base.unlocked || {}) };
+          for (const id of sampleIds) {
+            if (!nextUnlocked[id]) {
+              nextUnlocked[id] = { unlockedAt: nowIso };
+            }
+          }
+          const updated = {
+            ...base,
+            unlocked: nextUnlocked,
+          };
+          saveAchievementState(updated);
+          const equipped = equipDriverBadge('simply-lovely', updated) || updated;
+          achievementStateRef.current = equipped;
+          setAchievementState(equipped);
+          const featured =
+            ACHIEVEMENTS.find((a) => a.id === 'simply-lovely') || ACHIEVEMENTS[0] || null;
+          if (featured) {
+            setAchievementToastQueue([featured]);
+            soundEngineRef.current?.playAchievementChime?.();
+          }
+          return {
+            unlockedCount: Object.keys(equipped.unlocked || {}).length,
+            equippedBadgeId: equipped.equippedBadgeId ?? null,
+          };
         },
       };
     }
@@ -1389,6 +1524,7 @@ export function App() {
         !supportOpen &&
         !infoOpen &&
         !leaderboardOpen &&
+        !trophyOpen &&
         !privacyOpen,
     );
     inputRef.current = controller;
@@ -1419,13 +1555,15 @@ export function App() {
         !supportOpen &&
         !infoOpen &&
         !leaderboardOpen &&
+        !trophyOpen &&
         !privacyOpen,
     );
-  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen, leaderboardOpen, privacyOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen, leaderboardOpen, trophyOpen, privacyOpen]);
 
   const inMenuNav =
     !privacyOpen &&
-    (leaderboardOpen ||
+    (trophyOpen ||
+      leaderboardOpen ||
       infoOpen ||
       supportOpen ||
       feedbackOpen ||
@@ -1437,7 +1575,9 @@ export function App() {
       hud?.racePhase === 'finished');
 
   const handleMenuBack = useCallback(() => {
-    if (leaderboardOpen) {
+    if (trophyOpen) {
+      setTrophyOpen(false);
+    } else if (leaderboardOpen) {
       setLeaderboardOpen(false);
     } else if (infoOpen) {
       setInfoOpen(false);
@@ -1455,7 +1595,7 @@ export function App() {
     } else if (screen === 'menu') {
       handleHome();
     }
-  }, [leaderboardOpen, infoOpen, supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
+  }, [trophyOpen, leaderboardOpen, infoOpen, supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
 
   const handleMenuTabPrev = useCallback(() => {
     if (settingsOpen) {
@@ -1519,6 +1659,7 @@ export function App() {
     <InfoLegalModal
       open={infoOpen}
       onClose={() => setInfoOpen(false)}
+      onDataCleared={() => setAchievementState(loadAchievementState())}
     />
   ) : null;
 
@@ -1531,6 +1672,25 @@ export function App() {
       onClose={() => setLeaderboardOpen(false)}
     />
   ) : null;
+
+  const trophyModalEl = trophyOpen ? (
+    <TrophyRoomModal
+      open={trophyOpen}
+      achievementState={achievementState}
+      onEquipBadge={handleEquipBadge}
+      onClose={() => setTrophyOpen(false)}
+    />
+  ) : null;
+
+  const activeAchievementToast = achievementToastQueue[0] ?? null;
+  const achievementToastEl = activeAchievementToast ? (
+    <AchievementToast achievement={activeAchievementToast} />
+  ) : null;
+
+  const equippedBadge = getEquippedBadge(achievementState);
+  const unlockedTrophyCount = Object.keys(achievementState?.unlocked || {}).filter(
+    (k) => Boolean(achievementState?.unlocked?.[k]),
+  ).length;
 
   const privacyGateEl = privacyOpen ? (
     <PrivacyConsentGate
@@ -1562,12 +1722,16 @@ export function App() {
           onOpenSupport={() => setSupportOpen(true)}
           onOpenInfo={() => setInfoOpen(true)}
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
+          onOpenTrophies={() => setTrophyOpen(true)}
+          unlockedTrophyCount={unlockedTrophyCount}
         />
+        {achievementToastEl}
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
         {leaderboardModalEl}
+        {trophyModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1609,11 +1773,13 @@ export function App() {
           onLeaveLobby={handleLeaveLobby}
           onBackHome={handleHome}
         />
+        {achievementToastEl}
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
         {leaderboardModalEl}
+        {trophyModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1648,11 +1814,13 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           onStartRace={handleStartRace}
         />
+        {achievementToastEl}
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
         {leaderboardModalEl}
+        {trophyModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1764,6 +1932,7 @@ export function App() {
           radioHistory={finishSummary?.radioHistory ?? []}
           newRecords={finishSummary?.newRecords ?? {}}
           rivalChallenge={rivalChallenge}
+          equippedBadge={equippedBadge}
           onDismissRivalChallenge={handleDismissRivalChallenge}
           onRaceAgain={handleRestartRace}
           onTeamGarage={handleBackToGarage}
@@ -1774,11 +1943,13 @@ export function App() {
           onOpenLeaderboard={() => setLeaderboardOpen(true)}
         />
       )}
+      {achievementToastEl}
       {settingsModalEl}
       {feedbackModalEl}
       {supportModalEl}
       {infoModalEl}
       {leaderboardModalEl}
+      {trophyModalEl}
       {privacyGateEl}
       {menuGlyphBarEl}
     </main>
