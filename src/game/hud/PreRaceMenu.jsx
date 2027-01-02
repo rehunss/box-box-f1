@@ -3,6 +3,8 @@ import { TEAMS_2026, getTeamPalette } from '../../borrowed/vehicle/liveries2026.
 import { DIFFICULTY_PRESETS } from '../sim/aiDriver.js';
 import { PIT_GARAGE_TEAM_ORDER, getRosterEntry, getTeamDrivers } from '../sim/roster.js';
 import { ShowcaseCarScene } from '../scene/ShowcaseCarScene.jsx';
+import { RivalChallengeBanner } from './RivalChallengeBanner.jsx';
+import { useViewport } from './useViewport.js';
 import {
   COMPOUND_BUTTONS,
   DARK_PANEL,
@@ -38,6 +40,8 @@ export function PreRaceMenu({
   totalLaps = 5,
   physicsMode = 'arcade',
   showRacingLine = true,
+  rivalChallenge = null,
+  onDismissRivalChallenge,
   onTeamSelect,
   onDriverSlotSelect,
   onCompoundSelect,
@@ -50,6 +54,8 @@ export function PreRaceMenu({
   onOpenSettings,
   onStartRace,
 }) {
+  const vp = useViewport();
+  const isNarrowBanner = vp.isPortrait || vp.width < 1100;
   const palette = getTeamPalette(teamId);
   const teamDrivers = getTeamDrivers(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -267,18 +273,63 @@ export function PreRaceMenu({
           </div>
         </div>
 
+        {/* NARROW / MOBILE PORTRAIT RIVAL CHALLENGE STRIP (in normal flex flow — zero overlap!) */}
+        {rivalChallenge && isNarrowBanner && (
+          <div
+            style={{
+              alignSelf: 'center',
+              flexShrink: 0,
+              margin: '6px auto 2px',
+              maxWidth: '100%',
+              display: 'flex',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            <RivalChallengeBanner
+              variant="menu"
+              challenge={rivalChallenge}
+              onDismiss={onDismissRivalChallenge}
+              isPortrait={vp.isPortrait}
+            />
+          </div>
+        )}
+
         {/* MIDDLE ROW: Left 11-Team Picker | Open Hero Center | Right Driver/Setup + CTA */}
         <div
           style={{
+            position: 'relative',
             flex: 1,
             minHeight: 0,
             display: 'flex',
-            alignItems: 'center',
+            alignItems: isNarrowBanner ? 'stretch' : 'center',
             justifyContent: 'space-between',
             gap: '20px',
-            margin: '12px 0 8px 0',
+            margin: isNarrowBanner ? '6px 0 8px 0' : '12px 0 8px 0',
           }}
         >
+          {rivalChallenge && !isNarrowBanner && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '2px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                zIndex: 12,
+                maxWidth: 'min(92vw, 560px)',
+                display: 'flex',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              <RivalChallengeBanner
+                variant="menu"
+                challenge={rivalChallenge}
+                onDismiss={onDismissRivalChallenge}
+                isPortrait={false}
+              />
+            </div>
+          )}
           {/* LEFT COLUMN: 11-Constructor Grid Picker */}
           <div
             style={{
@@ -434,6 +485,9 @@ export function PreRaceMenu({
           <div
             style={{
               width: '296px',
+              maxHeight: '100%',
+              overflowY: 'auto',
+              boxSizing: 'border-box',
               background: 'rgba(18, 24, 33, 0.89)',
               border: `3px solid ${INK}`,
               boxShadow: `6px 6px 0 ${INK}`,

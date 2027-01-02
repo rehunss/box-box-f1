@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
 import { PodiumScene } from '../scene/PodiumScene.jsx';
 import { AdSlot } from './AdSlot.jsx';
+import { RivalChallengeBanner } from './RivalChallengeBanner.jsx';
+import { useViewport } from './useViewport.js';
+import { buildChallengeUrl } from '../share/challengeLink.js';
+import {
+  buildShareCardModel,
+  exportRaceShareCardPng,
+} from '../share/shareCardRenderer.js';
 import {
   saveLeaderboardName,
   submitLeaderboardScore,
@@ -42,6 +49,8 @@ export function FinishOverlay({
   awards = [],
   radioHistory = [],
   newRecords = {},
+  rivalChallenge = null,
+  onDismissRivalChallenge,
   onRaceAgain,
   onTeamGarage,
   onHome,
@@ -50,6 +59,7 @@ export function FinishOverlay({
   onOpenSupport,
   onOpenLeaderboard,
 }) {
+  const vp = useViewport();
   const palette = getTeamPalette(teamId);
   const standings = Array.isArray(hud?.standings) ? hud.standings : [];
   const leader = standings[0] ?? null;
@@ -76,10 +86,100 @@ export function FinishOverlay({
   const [submittingLb, setSubmittingLb] = useState(false);
   const [lbResult, setLbResult] = useState(null); // { rank, lapRank, pitRank }
   const [lbError, setLbError] = useState('');
+  const [shareCardStatus, setShareCardStatus] = useState(''); // '' | 'saving' | 'SAVED PNG!' | 'SHARED!' | 'FAILED'
+  const [challengeCopyStatus, setChallengeCopyStatus] = useState(''); // '' | 'LINK COPIED!' | 'LINK SHARED!'
+  const shareTimerRef = useRef(null);
+  const challengeTimerRef = useRef(null);
 
   useEffect(() => {
     setDriverNameInput(playerName || 'Driver');
   }, [playerName]);
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
+      if (challengeTimerRef.current) window.clearTimeout(challengeTimerRef.current);
+    };
+  }, []);
+
+  const handleShareCard = async (event) => {
+    event?.currentTarget?.blur?.();
+    if (shareCardStatus === 'saving') return;
+    setShareCardStatus('saving');
+    try {
+      const model = buildShareCardModel({
+        hud,
+        teamId,
+        driverName: (driverNameInput || playerName || 'Driver').trim(),
+        physicsMode: physicsMode === 'realistic' ? 'realistic' : 'arcade',
+        trackId: 'silverstone',
+        awards,
+        radioHistory,
+        rivalChallenge,
+      });
+      const res = await exportRaceShareCardPng(model);
+      if (res?.ok) {
+        setShareCardStatus(res.method === 'share' || res.method === 'web-share' ? 'SHARED!' : 'SAVED PNG!');
+      } else {
+        setShareCardStatus('FAILED');
+      }
+    } catch {
+      setShareCardStatus('FAILED');
+    }
+    if (shareTimerRef.current) window.clearTimeout(shareTimerRef.current);
+    shareTimerRef.current = window.setTimeout(() => setShareCardStatus(''), 2400);
+  };
+
+  const handleChallengeLink = async (event) => {
+    event?.currentTarget?.blur?.();
+    if (!hasValidLap) return;
+    const url = buildChallengeUrl({
+      origin: typeof window !== 'undefined' ? window.location.origin : 'https://silverstone.local',
+      pathname: typeof window !== 'undefined' ? window.location.pathname : '/',
+      timeSec: bestLapTime,
+      rivalName: (driverNameInput || playerName || 'Driver').trim(),
+      teamId,
+      track: 'silverstone',
+      mode: physicsMode === 'realistic' ? 'realistic' : 'arcade',
+    });
+
+    let statusText = 'LINK COPIED!';
+    try {
+      if ((vp.isTouch || vp.isPortrait) && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({
+          title: 'Silverstone GP Rival Challenge',
+          text: `Can you beat my ${formatLeaderboardTime(bestLapTime, 'lap')} lap at Silverstone?`,
+          url,
+        });
+        statusText = 'LINK SHARED!';
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else if (typeof document !== 'undefined') {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+    } catch {
+      // Fallback copy if navigator.share was cancelled or clipboard blocked
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(url);
+        }
+      } catch {
+        // Ignore silent copy errors
+      }
+    }
+
+    setChallengeCopyStatus(statusText);
+    if (challengeTimerRef.current) window.clearTimeout(challengeTimerRef.current);
+    challengeTimerRef.current = window.setTimeout(() => setChallengeCopyStatus(''), 2400);
+  };
 
   const handleDriverNameChange = (event) => {
     const next = event.target.value.slice(0, 16);
@@ -554,6 +654,16 @@ export function FinishOverlay({
           </div>
         </div>
 
+        {/* RIVAL CHALLENGE RESULT BADGE */}
+        {rivalChallenge && (
+          <RivalChallengeBanner
+            variant="finish"
+            challenge={rivalChallenge}
+            playerBestLapSec={bestLapTime}
+            onDismiss={onDismissRivalChallenge}
+          />
+        )}
+
         {/* GLOBAL LEADERBOARD SUBMIT STRIP (when valid lap or pit time exists) */}
         {canSubmitLeaderboard && (
           <div
@@ -684,7 +794,17 @@ export function FinishOverlay({
         )}
 
         {/* BOTTOM-CENTER CTA BAR */}
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap', pointerEvents: 'auto' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'center',
+            gap: vp.isPortrait ? '6px' : '8px',
+            flexWrap: 'wrap',
+            maxWidth: '100%',
+            boxSizing: 'border-box',
+            pointerEvents: 'auto',
+          }}
+        >
           <button
             type="button"
             data-testid="finish-race-again-btn"
@@ -693,16 +813,78 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#22c55e',
               color: INK,
-              padding: '10px 26px',
+              padding: vp.isPortrait ? '7px 14px' : '9px 20px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '14.5px',
+              fontSize: vp.isPortrait ? '11.5px' : '13.5px',
               fontWeight: 900,
-              letterSpacing: '0.09em',
+              letterSpacing: '0.08em',
               boxShadow: `5px 5px 0 ${INK}`,
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>RACE AGAIN</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-share-card-btn"
+            onClick={handleShareCard}
+            disabled={shareCardStatus === 'saving'}
+            style={{
+              ...cardStyle,
+              background: shareCardStatus && shareCardStatus !== 'saving' && shareCardStatus !== 'FAILED'
+                ? '#22c55e'
+                : '#a855f7',
+              color: shareCardStatus && shareCardStatus !== 'saving' && shareCardStatus !== 'FAILED'
+                ? INK
+                : '#ffffff',
+              padding: vp.isPortrait ? '7px 11px' : '9px 14px',
+              cursor: shareCardStatus === 'saving' ? 'default' : 'pointer',
+              fontFamily: 'inherit',
+              fontSize: vp.isPortrait ? '11px' : '12.5px',
+              fontWeight: 900,
+              letterSpacing: '0.07em',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>
+              {shareCardStatus === 'saving'
+                ? 'RENDERING...'
+                : shareCardStatus || '📸 SHARE CARD'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-challenge-link-btn"
+            onClick={handleChallengeLink}
+            disabled={!hasValidLap}
+            title={hasValidLap ? 'Copy a rival challenge link for your best lap' : 'Set a valid lap time to create a rival challenge link'}
+            style={{
+              ...cardStyle,
+              background: challengeCopyStatus
+                ? '#22c55e'
+                : hasValidLap
+                  ? '#f97316'
+                  : '#334155',
+              color: challengeCopyStatus
+                ? INK
+                : hasValidLap
+                  ? '#ffffff'
+                  : '#94a3b8',
+              padding: vp.isPortrait ? '7px 11px' : '9px 14px',
+              cursor: hasValidLap ? 'pointer' : 'not-allowed',
+              opacity: hasValidLap ? 1 : 0.72,
+              fontFamily: 'inherit',
+              fontSize: vp.isPortrait ? '11px' : '12.5px',
+              fontWeight: 900,
+              letterSpacing: '0.07em',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>
+              {challengeCopyStatus || '⚔️ CHALLENGE LINK'}
+            </span>
           </button>
 
           <button
@@ -713,12 +895,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#f5c842',
               color: INK,
-              padding: '10px 22px',
+              padding: vp.isPortrait ? '7px 12px' : '9px 16px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '14px',
+              fontSize: vp.isPortrait ? '11px' : '13px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>TEAM GARAGE</span>
@@ -732,12 +914,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: PANEL_BG,
               color: INK,
-              padding: '10px 20px',
+              padding: vp.isPortrait ? '7px 11px' : '9px 15px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '14px',
+              fontSize: vp.isPortrait ? '11px' : '13px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>HOME</span>
@@ -751,12 +933,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#f5c842',
               color: INK,
-              padding: '10px 16px',
+              padding: vp.isPortrait ? '7px 10px' : '9px 13px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '13.5px',
+              fontSize: vp.isPortrait ? '11px' : '12.5px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>🏆 LEADERBOARD</span>
@@ -769,12 +951,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#38bdf8',
               color: INK,
-              padding: '10px 18px',
+              padding: vp.isPortrait ? '7px 10px' : '9px 14px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '13.5px',
+              fontSize: vp.isPortrait ? '11px' : '12.5px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>SETTINGS</span>
@@ -788,12 +970,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#1e293b',
               color: '#f8fafc',
-              padding: '10px 16px',
+              padding: vp.isPortrait ? '7px 10px' : '9px 13px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '13px',
+              fontSize: vp.isPortrait ? '11px' : '12px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>FEEDBACK</span>
@@ -807,12 +989,12 @@ export function FinishOverlay({
               ...cardStyle,
               background: '#ffdd00',
               color: INK,
-              padding: '10px 16px',
+              padding: vp.isPortrait ? '7px 10px' : '9px 13px',
               cursor: 'pointer',
               fontFamily: 'inherit',
-              fontSize: '13px',
+              fontSize: vp.isPortrait ? '11px' : '12px',
               fontWeight: 900,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.07em',
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>☕ SUPPORT</span>

@@ -48,6 +48,11 @@ import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
 import { SITE_CONFIG } from './game/config/siteConfig.js';
+import { parseChallengeFromSearch } from './game/share/challengeLink.js';
+import {
+  buildShareCardModel,
+  renderRaceShareCardCanvas,
+} from './game/share/shareCardRenderer.js';
 
 const TOAST_DURATION_MS = 2800;
 const MAX_VISIBLE_TOASTS = 2;
@@ -450,18 +455,37 @@ function mapEventToToast(evt, snapshot, now, fallbackSeq) {
 }
 
 export function App() {
-  const initialSettingsRef = useRef(null);
-  if (!initialSettingsRef.current) {
-    initialSettingsRef.current = loadSettings?.() ?? { ...DEFAULT_SETTINGS };
-  }
   const initialUrlCodeRef = useRef('');
   if (typeof window !== 'undefined' && !initialUrlCodeRef.current) {
     const params = new URLSearchParams(window.location.search);
     const raw = params.get('lobby');
     if (raw) initialUrlCodeRef.current = normalizeRoomCode(raw);
   }
+  const initialChallengeRef = useRef(undefined);
+  if (initialChallengeRef.current === undefined) {
+    initialChallengeRef.current =
+      typeof window !== 'undefined'
+        ? parseChallengeFromSearch(window.location.search)
+        : null;
+  }
+  const initialSettingsRef = useRef(null);
+  if (!initialSettingsRef.current) {
+    const loaded = loadSettings?.() ?? { ...DEFAULT_SETTINGS };
+    if (initialChallengeRef.current && !initialUrlCodeRef.current) {
+      loaded.physicsMode =
+        initialChallengeRef.current.mode === 'realistic' ? 'realistic' : 'arcade';
+    }
+    initialSettingsRef.current = loaded;
+  }
 
-  const [screen, setScreen] = useState(initialUrlCodeRef.current ? 'lobby' : 'landing');
+  const [rivalChallenge, setRivalChallenge] = useState(initialChallengeRef.current);
+  const [screen, setScreen] = useState(
+    initialUrlCodeRef.current
+      ? 'lobby'
+      : initialChallengeRef.current
+        ? 'menu'
+        : 'landing',
+  );
   const [raceMode, setRaceMode] = useState('race'); // 'race' | 'tutorial' | 'mp_host' | 'mp_client'
   const [paused, setPaused] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -531,10 +555,18 @@ export function App() {
   const screenRef = useRef(screen);
   const settingsRef = useRef(settings);
   const teamIdRef = useRef(teamId);
+  const playerNameRef = useRef(playerName);
+  const rivalChallengeRef = useRef(rivalChallenge);
   pausedRef.current = paused;
   screenRef.current = screen;
   settingsRef.current = settings;
   teamIdRef.current = teamId;
+  playerNameRef.current = playerName;
+  rivalChallengeRef.current = rivalChallenge;
+
+  const handleDismissRivalChallenge = useCallback(() => {
+    setRivalChallenge(null);
+  }, []);
 
   const soundEngineRef = useRef(null);
   if (!soundEngineRef.current) {
@@ -1100,6 +1132,7 @@ export function App() {
         playerRow,
         playerStats: snapshot.playerStats ?? {},
         radioHistory,
+        rivalChallenge: rivalChallengeRef.current,
       }) ?? [];
       setFinishSummary({
         awards,
@@ -1233,6 +1266,22 @@ export function App() {
           }
           setMockGlyphOverride({ device, family: family || device });
           return true;
+        },
+        renderShareCardDataUrl(opts = {}) {
+          const model = buildShareCardModel({
+            hud: opts.hud ?? latestHudRef.current,
+            teamId: opts.teamId ?? teamIdRef.current,
+            driverName: opts.driverName ?? playerNameRef.current ?? 'Driver',
+            physicsMode: opts.physicsMode ?? settingsRef.current?.physicsMode ?? 'arcade',
+            trackId: opts.trackId ?? 'silverstone',
+            awards: opts.awards ?? [],
+            radioHistory: opts.radioHistory ?? radioDirectorRef.current?.getHistory?.() ?? [],
+            rivalChallenge:
+              opts.rivalChallenge !== undefined ? opts.rivalChallenge : rivalChallengeRef.current,
+            equippedBadge: opts.equippedBadge ?? null,
+          });
+          const canvas = renderRaceShareCardCanvas(model);
+          return canvas ? canvas.toDataURL('image/png') : null;
         },
       };
     }
@@ -1509,6 +1558,8 @@ export function App() {
           totalLaps={totalLaps}
           physicsMode={settings.physicsMode || 'arcade'}
           showRacingLine={settings.showRacingLine !== false}
+          rivalChallenge={rivalChallenge}
+          onDismissRivalChallenge={handleDismissRivalChallenge}
           onTeamSelect={handleTeamSelect}
           onDriverSlotSelect={handleDriverSlotSelect}
           onCompoundSelect={handleStartingCompoundSelect}
@@ -1594,6 +1645,7 @@ export function App() {
         glyphFamily={resolvedFamily}
         activeRadio={activeRadio}
         toasts={toasts}
+        rivalChallenge={rivalChallenge}
         onVolumeChange={handleVolumeChange}
         onGraphicsToggle={handleGraphicsToggle}
         onRacingLineToggle={handleRacingLineToggle}
@@ -1631,6 +1683,8 @@ export function App() {
           awards={finishSummary?.awards ?? []}
           radioHistory={finishSummary?.radioHistory ?? []}
           newRecords={finishSummary?.newRecords ?? {}}
+          rivalChallenge={rivalChallenge}
+          onDismissRivalChallenge={handleDismissRivalChallenge}
           onRaceAgain={handleRestartRace}
           onTeamGarage={handleBackToGarage}
           onHome={handleHome}

@@ -12,6 +12,7 @@ import { TeamRadioCard } from './TeamRadioCard.jsx';
 import { TouchControlsOverlay } from './TouchControlsOverlay.jsx';
 import { TutorialOverlay } from './TutorialOverlay.jsx';
 import { DrivingControlBar } from './ControlGlyphs.jsx';
+import { RivalChallengeBanner } from './RivalChallengeBanner.jsx';
 import { DARK_PANEL, cardStyle, unskewStyle } from './hudTheme.js';
 
 export function BroadcastHud({
@@ -35,6 +36,7 @@ export function BroadcastHud({
   glyphFamily = 'keyboard',
   activeRadio = null,
   toasts = [],
+  rivalChallenge = null,
   onVolumeChange,
   onGraphicsToggle,
   onRacingLineToggle,
@@ -213,6 +215,16 @@ export function BroadcastHud({
             </span>
           </div>
         </div>
+      )}
+
+      {/* Top-Center Live Rival Challenge Telemetry Pill (hidden during tutorial) */}
+      {mode !== 'tutorial' && rivalChallenge && (
+        <RivalChallengeBanner
+          variant="hud"
+          challenge={rivalChallenge}
+          playerBestLapSec={hud?.bestLapTime ?? null}
+          isPortrait={vp.isPortrait}
+        />
       )}
 
       {/* Top-Center 5-Red-Lights Countdown, Checkered Cooldown & FIA Race Control Toasts */}

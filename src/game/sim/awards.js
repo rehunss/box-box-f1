@@ -1,8 +1,12 @@
+import { evaluateRivalChallenge } from '../share/challengeLink.js';
+import { sanitizeDriverName } from '../net/leaderboardValidation.js';
+
 export function computeRaceAwards({
   standings = [],
   playerRow = null,
   playerStats = {},
   radioHistory = [],
+  rivalChallenge = null,
 } = {}) {
   const awards = [];
   const row = playerRow || standings.find((r) => r.isPlayer) || null;
@@ -16,6 +20,18 @@ export function computeRaceAwards({
     ? playerStats.fastestPitStop
     : null;
   const radioCount = Number(playerStats?.radioCount || radioHistory?.length || 0);
+
+  const rivalEval = evaluateRivalChallenge(rivalChallenge, row?.bestLapTime);
+  if (rivalEval && rivalEval.status === 'beaten' && Number.isFinite(rivalEval.deltaSec)) {
+    const rivalName = sanitizeDriverName(rivalChallenge?.rivalName) || 'Rival';
+    awards.push({
+      id: 'rival-crusher',
+      icon: '⚔️',
+      title: 'Rival Crusher',
+      subtitle: `Beat ${rivalName} by ${Math.abs(rivalEval.deltaSec).toFixed(3)}s!`,
+      tone: 'purple',
+    });
+  }
 
   if (row?.missedMandatoryPit) {
     awards.push({
