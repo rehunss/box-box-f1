@@ -18,6 +18,7 @@ export function LandingPage({
   onOpenFeedback,
   onOpenSupport,
   onOpenInfo,
+  onOpenLeaderboard,
 }) {
   const palette = getTeamPalette(teamId);
   const selectedRoster = getRosterEntry(teamId, driverSlot);
@@ -255,6 +256,29 @@ export function LandingPage({
           pointerEvents: 'auto',
         }}
       >
+        <button
+          type="button"
+          data-testid="landing-leaderboard-btn"
+          onClick={() => onOpenLeaderboard && onOpenLeaderboard()}
+          style={{
+            minHeight: isPortrait ? '28px' : '34px',
+            padding: isPortrait ? '4px 10px' : '6px 13px',
+            borderRadius: '18px',
+            border: '1.5px solid #f5c842',
+            background: 'rgba(15, 22, 32, 0.84)',
+            backdropFilter: 'blur(8px)',
+            color: '#f5c842',
+            fontFamily: 'inherit',
+            fontSize: isPortrait ? '9.5px' : '10.5px',
+            fontWeight: 900,
+            letterSpacing: '0.09em',
+            cursor: 'pointer',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          🏆 RANKS
+        </button>
+
         <button
           type="button"
           data-testid="landing-info-btn"

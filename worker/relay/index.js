@@ -3,11 +3,110 @@
 
 const CORS_HEADERS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET, OPTIONS',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-allow-headers': 'content-type',
 };
 
 const VALID_PEER_ID_RE = /^[A-Za-z0-9_-]{3,24}$/;
+
+const VALID_TRACKS = new Set(['silverstone']);
+const VALID_MODES = new Set(['arcade', 'realistic']);
+const VALID_TYPES = new Set(['lap', 'pit']);
+const VALID_TEAM_IDS = new Set([
+  'ferrari',
+  'mclaren',
+  'mercedes',
+  'redbull',
+  'astonmartin',
+  'alpine',
+  'williams',
+  'haas',
+  'racingbulls',
+  'audi',
+  'cadillac',
+]);
+const LEADERBOARD_BOUNDS = {
+  lap: { min: 52.0, max: 300.0 },
+  pit: { min: 1.5, max: 15.0 },
+};
+const SUBMIT_COOLDOWN_MS = 10_000;
+const PROFANITY_RE = /\b(fuck(?:ing|ed|er|s)?|shit(?:ty|s)?|bitch(?:es)?|asshole|bastard|cunt|dick(?:head)?|pussy|whore|slut|faggot|fag|nigger|nigga|retard(?:ed)?|kike|chink|spic|tranny|nazi|hitler|porn|cock|twat|wanker|anjing|bangsat|kontol|memek|ngentot|jancok|bajingan|tolol|goblok)\b/gi;
+
+function sanitizeDriverName(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\x00-\x1f\x7f]/g, '')
+    .replace(/[^A-Za-z0-9 _.-]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(PROFANITY_RE, 'DRIVER')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 16)
+    .trim();
+  return cleaned.length >= 2 ? cleaned : '';
+}
+
+function validateSubmissionPayload(body) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, code: 'INVALID_PAYLOAD', error: 'Expected JSON object.' };
+  }
+
+  const driverName = sanitizeDriverName(body.driverName);
+  if (!driverName) {
+    return { ok: false, code: 'INVALID_DRIVER_NAME', error: 'Driver name must be 2 to 16 valid characters.' };
+  }
+
+  const teamId = typeof body.teamId === 'string' ? body.teamId.trim().toLowerCase() : '';
+  if (!VALID_TEAM_IDS.has(teamId)) {
+    return { ok: false, code: 'INVALID_TEAM', error: 'Invalid 2026 team ID.' };
+  }
+
+  const track = typeof body.track === 'string' ? body.track.trim().toLowerCase() : 'silverstone';
+  if (!VALID_TRACKS.has(track)) {
+    return { ok: false, code: 'INVALID_TRACK', error: 'Unsupported track.' };
+  }
+
+  const mode = typeof body.mode === 'string' ? body.mode.trim().toLowerCase() : 'arcade';
+  if (!VALID_MODES.has(mode)) {
+    return { ok: false, code: 'INVALID_MODE', error: 'Unsupported physics mode.' };
+  }
+
+  const type = typeof body.type === 'string' ? body.type.trim().toLowerCase() : 'lap';
+  if (!VALID_TYPES.has(type)) {
+    return { ok: false, code: 'INVALID_TYPE', error: 'Unsupported leaderboard category.' };
+  }
+
+  const timeSec = body.timeSec;
+  if (typeof timeSec !== 'number' || !Number.isFinite(timeSec)) {
+    return { ok: false, code: 'INVALID_TIME', error: 'Time must be a finite number.' };
+  }
+
+  const bounds = LEADERBOARD_BOUNDS[type];
+  if (timeSec < bounds.min || timeSec > bounds.max) {
+    return {
+      ok: false,
+      code: 'OUT_OF_BOUNDS_TIME',
+      error: `Time must be between ${bounds.min}s and ${bounds.max}s.`,
+    };
+  }
+
+  const timeMs = Math.round(timeSec * 1000);
+  return {
+    ok: true,
+    entry: {
+      driverName,
+      driverKey: driverName.toLowerCase(),
+      teamId,
+      track,
+      mode,
+      type,
+      timeSec: timeMs / 1000,
+      timeMs,
+    },
+  };
+}
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -197,6 +296,249 @@ export class RoomRelayDO {
   }
 }
 
+export class GlobalHubDO {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.cooldowns = new Map();
+    this._schemaReady = false;
+  }
+
+  _ensureSchema() {
+    if (this._schemaReady) return;
+    const sql = this.ctx.storage.sql;
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS leaderboard (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        track TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        type TEXT NOT NULL,
+        driver_key TEXT NOT NULL,
+        driver_name TEXT NOT NULL,
+        team_id TEXT NOT NULL,
+        time_ms INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE(track, mode, type, driver_key)
+      )
+    `);
+    sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_lb_rank
+      ON leaderboard(track, mode, type, time_ms ASC)
+    `);
+    this._schemaReady = true;
+  }
+
+  _getClientIp(request) {
+    const cfIp = request.headers.get('cf-connecting-ip');
+    if (cfIp && cfIp.trim()) return cfIp.trim();
+    const xff = request.headers.get('x-forwarded-for');
+    if (xff && xff.trim()) return xff.split(',')[0].trim();
+    return 'unknown';
+  }
+
+  _pruneCooldowns(now) {
+    if (this.cooldowns.size <= 500) return;
+    for (const [key, ts] of this.cooldowns.entries()) {
+      if (now - ts >= SUBMIT_COOLDOWN_MS) {
+        this.cooldowns.delete(key);
+      }
+    }
+  }
+
+  async fetch(request) {
+    this._ensureSchema();
+
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    if (request.method === 'GET') {
+      return this._handleGetLeaderboard(request);
+    }
+
+    if (request.method === 'POST') {
+      return this._handlePostLeaderboard(request);
+    }
+
+    return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+  }
+
+  _handleGetLeaderboard(request) {
+    const url = new URL(request.url);
+    const track = (url.searchParams.get('track') || 'silverstone').trim().toLowerCase();
+    const mode = (url.searchParams.get('mode') || 'arcade').trim().toLowerCase();
+    const type = (url.searchParams.get('type') || 'lap').trim().toLowerCase();
+    const rawLimit = Number(url.searchParams.get('limit') || 50);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(50, Math.floor(rawLimit))) : 50;
+
+    if (!VALID_TRACKS.has(track) || !VALID_MODES.has(mode) || !VALID_TYPES.has(type)) {
+      return jsonResponse({ ok: false, error: 'Invalid leaderboard query parameters.' }, 400);
+    }
+
+    const sql = this.ctx.storage.sql;
+    const rows = sql.exec(
+      `SELECT driver_name, team_id, time_ms, updated_at
+       FROM leaderboard
+       WHERE track = ? AND mode = ? AND type = ?
+       ORDER BY time_ms ASC, updated_at ASC
+       LIMIT ?`,
+      track,
+      mode,
+      type,
+      limit,
+    ).toArray();
+
+    const countRows = sql.exec(
+      `SELECT COUNT(*) AS total
+       FROM leaderboard
+       WHERE track = ? AND mode = ? AND type = ?`,
+      track,
+      mode,
+      type,
+    ).toArray();
+    const totalCount = Number(countRows[0]?.total ?? 0);
+
+    const entries = rows.map((row, idx) => ({
+      rank: idx + 1,
+      driverName: row.driver_name,
+      teamId: row.team_id,
+      timeSec: Number(row.time_ms) / 1000,
+      updatedAt: Number(row.updated_at),
+    }));
+
+    return jsonResponse({
+      ok: true,
+      track,
+      mode,
+      type,
+      totalCount,
+      entries,
+    });
+  }
+
+  async _handlePostLeaderboard(request) {
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON body.' }, 400);
+    }
+
+    const validation = validateSubmissionPayload(body);
+    if (!validation.ok) {
+      return jsonResponse(validation, 400);
+    }
+
+    const { driverName, driverKey, teamId, track, mode, type, timeMs } = validation.entry;
+    const now = Date.now();
+    const clientIp = this._getClientIp(request);
+    const cooldownKey = `${clientIp}:${type}`;
+    const lastSubmitAt = this.cooldowns.get(cooldownKey);
+
+    if (typeof lastSubmitAt === 'number' && now - lastSubmitAt < SUBMIT_COOLDOWN_MS) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: 'Please wait 10 seconds before submitting another score in this category.',
+        },
+        429,
+      );
+    }
+
+    this._pruneCooldowns(now);
+    this.cooldowns.set(cooldownKey, now);
+
+    const sql = this.ctx.storage.sql;
+    const existingRows = sql.exec(
+      `SELECT driver_name, team_id, time_ms, updated_at
+       FROM leaderboard
+       WHERE track = ? AND mode = ? AND type = ? AND driver_key = ?
+       LIMIT 1`,
+      track,
+      mode,
+      type,
+      driverKey,
+    ).toArray();
+
+    let improved = false;
+    let bestDriverName = driverName;
+    let bestTeamId = teamId;
+    let bestTimeMs = timeMs;
+    let bestUpdatedAt = now;
+
+    if (existingRows.length === 0) {
+      sql.exec(
+        `INSERT INTO leaderboard (track, mode, type, driver_key, driver_name, team_id, time_ms, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        track,
+        mode,
+        type,
+        driverKey,
+        driverName,
+        teamId,
+        timeMs,
+        now,
+      );
+      improved = true;
+    } else {
+      const existing = existingRows[0];
+      const existingTimeMs = Number(existing.time_ms);
+      if (timeMs < existingTimeMs) {
+        sql.exec(
+          `UPDATE leaderboard
+           SET driver_name = ?, team_id = ?, time_ms = ?, updated_at = ?
+           WHERE track = ? AND mode = ? AND type = ? AND driver_key = ?`,
+          driverName,
+          teamId,
+          timeMs,
+          now,
+          track,
+          mode,
+          type,
+          driverKey,
+        );
+        improved = true;
+      } else {
+        improved = false;
+        bestDriverName = existing.driver_name;
+        bestTeamId = existing.team_id;
+        bestTimeMs = existingTimeMs;
+        bestUpdatedAt = Number(existing.updated_at);
+      }
+    }
+
+    const rankRows = sql.exec(
+      `SELECT COUNT(*) AS faster_count
+       FROM leaderboard
+       WHERE track = ? AND mode = ? AND type = ? AND time_ms < ?`,
+      track,
+      mode,
+      type,
+      bestTimeMs,
+    ).toArray();
+    const rank = Number(rankRows[0]?.faster_count ?? 0) + 1;
+
+    return jsonResponse({
+      ok: true,
+      improved,
+      rank,
+      entry: {
+        rank,
+        driverName: bestDriverName,
+        driverKey,
+        teamId: bestTeamId,
+        track,
+        mode,
+        type,
+        timeSec: bestTimeMs / 1000,
+        timeMs: bestTimeMs,
+        updatedAt: bestUpdatedAt,
+      },
+    });
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -207,7 +549,13 @@ export default {
     const pathname = url.pathname;
 
     if (pathname === '/health' || pathname === '/') {
-      return jsonResponse({ ok: true, region: 'apac' });
+      return jsonResponse({ ok: true, region: 'apac', features: ['relay', 'leaderboard'] });
+    }
+
+    if (pathname === '/leaderboard' || pathname === '/leaderboard/') {
+      const id = env.GLOBAL_HUB.idFromName('global-v1');
+      const stub = env.GLOBAL_HUB.get(id, { locationHint: 'apac' });
+      return stub.fetch(request);
     }
 
     const match = pathname.match(/^\/room\/([A-Za-z0-9_-]{1,32})\/?$/);

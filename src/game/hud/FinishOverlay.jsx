@@ -1,12 +1,22 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getTeamPalette } from '../../borrowed/vehicle/liveries2026.js';
 import { PodiumScene } from '../scene/PodiumScene.jsx';
 import { AdSlot } from './AdSlot.jsx';
+import {
+  saveLeaderboardName,
+  submitLeaderboardScore,
+} from '../net/globalHubClient.js';
+import {
+  LEADERBOARD_BOUNDS,
+  formatLeaderboardTime,
+  sanitizeDriverName,
+} from '../net/leaderboardValidation.js';
 import {
   DARK_PANEL,
   HUD_FONT,
   INK,
   PANEL_BG,
+  SETTINGS_THEME,
   cardStyle,
   formatLapTime,
   formatStandingGap,
@@ -26,6 +36,9 @@ const AWARD_TONES = {
 export function FinishOverlay({
   hud,
   teamId = 'ferrari',
+  physicsMode = 'arcade',
+  playerName = 'Driver',
+  onPlayerNameChange,
   awards = [],
   radioHistory = [],
   newRecords = {},
@@ -35,6 +48,7 @@ export function FinishOverlay({
   onOpenSettings,
   onOpenFeedback,
   onOpenSupport,
+  onOpenLeaderboard,
 }) {
   const palette = getTeamPalette(teamId);
   const standings = Array.isArray(hud?.standings) ? hud.standings : [];
@@ -47,6 +61,102 @@ export function FinishOverlay({
   const fastestPit = hud?.playerStats?.fastestPitStop ?? hud?.pitState?.lastStopTime ?? null;
   const raceTime = playerRow?.finishTime ?? hud?.raceTime ?? 0;
   const missedMandatoryPit = Boolean(hud?.missedMandatoryPit ?? playerRow?.missedMandatoryPit);
+
+  const hasValidLap =
+    Number.isFinite(bestLapTime) &&
+    bestLapTime >= LEADERBOARD_BOUNDS.lap.min &&
+    bestLapTime <= LEADERBOARD_BOUNDS.lap.max;
+  const hasValidPit =
+    Number.isFinite(fastestPit) &&
+    fastestPit >= LEADERBOARD_BOUNDS.pit.min &&
+    fastestPit <= LEADERBOARD_BOUNDS.pit.max;
+  const canSubmitLeaderboard = hasValidLap || hasValidPit;
+
+  const [driverNameInput, setDriverNameInput] = useState(playerName || 'Driver');
+  const [submittingLb, setSubmittingLb] = useState(false);
+  const [lbResult, setLbResult] = useState(null); // { rank, lapRank, pitRank }
+  const [lbError, setLbError] = useState('');
+
+  useEffect(() => {
+    setDriverNameInput(playerName || 'Driver');
+  }, [playerName]);
+
+  const handleDriverNameChange = (event) => {
+    const next = event.target.value.slice(0, 16);
+    setDriverNameInput(next);
+    setLbError('');
+    onPlayerNameChange?.(next);
+    saveLeaderboardName(next);
+  };
+
+  const handleSubmitLeaderboard = async () => {
+    if (submittingLb || !canSubmitLeaderboard) return;
+    const cleaned = sanitizeDriverName(driverNameInput);
+    if (!cleaned || cleaned.length < 2) {
+      setLbError('Enter a driver name (2–16 letters/numbers).');
+      return;
+    }
+
+    onPlayerNameChange?.(cleaned);
+    saveLeaderboardName(cleaned);
+    setDriverNameInput(cleaned);
+    setSubmittingLb(true);
+    setLbError('');
+
+    try {
+      const modeVal = physicsMode === 'realistic' ? 'realistic' : 'arcade';
+      const tasks = [];
+      if (hasValidLap) {
+        tasks.push(
+          submitLeaderboardScore({
+            driverName: cleaned,
+            teamId,
+            track: 'silverstone',
+            mode: modeVal,
+            type: 'lap',
+            timeSec: bestLapTime,
+          }).then((res) => ({ type: 'lap', res })),
+        );
+      }
+      if (hasValidPit) {
+        tasks.push(
+          submitLeaderboardScore({
+            driverName: cleaned,
+            teamId,
+            track: 'silverstone',
+            mode: modeVal,
+            type: 'pit',
+            timeSec: fastestPit,
+          }).then((res) => ({ type: 'pit', res })),
+        );
+      }
+
+      const outcomes = await Promise.all(tasks);
+      const lapOut = outcomes.find((o) => o.type === 'lap')?.res;
+      const pitOut = outcomes.find((o) => o.type === 'pit')?.res;
+
+      const lapOk = Boolean(lapOut?.ok);
+      const pitOk = Boolean(pitOut?.ok);
+
+      if (lapOk || pitOk) {
+        const primaryRank = lapOk ? lapOut.rank : pitOut.rank;
+        setLbResult({
+          rank: primaryRank,
+          lapRank: lapOk ? lapOut.rank : null,
+          pitRank: pitOk ? pitOut.rank : null,
+        });
+        setLbError('');
+      } else {
+        const firstErr =
+          lapOut?.error || pitOut?.error || 'Could not reach leaderboard server.';
+        setLbError(firstErr);
+      }
+    } catch (err) {
+      setLbError(err?.message || 'Submission failed. Please try again.');
+    } finally {
+      setSubmittingLb(false);
+    }
+  };
 
   const headline =
     playerPosition === 1
@@ -444,8 +554,137 @@ export function FinishOverlay({
           </div>
         </div>
 
+        {/* GLOBAL LEADERBOARD SUBMIT STRIP (when valid lap or pit time exists) */}
+        {canSubmitLeaderboard && (
+          <div
+            data-testid="finish-lb-submit-card"
+            onKeyDown={(e) => e.stopPropagation()}
+            style={{
+              alignSelf: 'center',
+              width: 'min(94vw, 720px)',
+              marginBottom: '8px',
+              background: SETTINGS_THEME.surface,
+              border: `2.5px solid ${SETTINGS_THEME.cardBorder}`,
+              boxShadow: `4px 4px 0 ${INK}`,
+              borderRadius: '8px',
+              padding: '7px 12px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+              color: SETTINGS_THEME.textPrimary,
+              pointerEvents: 'auto',
+              boxSizing: 'border-box',
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 }}>
+              <div style={{ fontSize: '9.5px', fontWeight: 900, letterSpacing: '0.13em', color: '#f5c842' }}>
+                POST TO GLOBAL LEADERBOARD · {physicsMode === 'realistic' ? 'REALISTIC SIM' : 'ARCADE'}
+              </div>
+              <div style={{ fontSize: '11px', fontWeight: 800, color: SETTINGS_THEME.textMuted, display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {hasValidLap && (
+                  <span>
+                    LAP <strong style={{ color: '#c8f542' }}>{formatLeaderboardTime(bestLapTime, 'lap')}</strong>
+                  </span>
+                )}
+                {hasValidPit && (
+                  <span>
+                    PIT <strong style={{ color: '#38bdf8' }}>{formatLeaderboardTime(fastestPit, 'pit')}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                aria-label="Driver name for global leaderboard"
+                data-testid="finish-lb-name-input"
+                maxLength={16}
+                value={driverNameInput}
+                onChange={handleDriverNameChange}
+                placeholder="Driver Name"
+                style={{
+                  width: '138px',
+                  height: '32px',
+                  padding: '0 9px',
+                  borderRadius: '6px',
+                  border: `2px solid ${SETTINGS_THEME.cardBorder}`,
+                  background: SETTINGS_THEME.card,
+                  color: SETTINGS_THEME.textPrimary,
+                  fontFamily: 'inherit',
+                  fontSize: '12px',
+                  fontWeight: 800,
+                  outline: 'none',
+                  boxSizing: 'border-box',
+                }}
+              />
+
+              {lbResult ? (
+                <span
+                  data-testid="finish-lb-rank-badge"
+                  style={{
+                    minHeight: '32px',
+                    padding: '0 12px',
+                    borderRadius: '6px',
+                    border: `2px solid ${INK}`,
+                    background: '#22c55e',
+                    color: INK,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    fontSize: '11.5px',
+                    fontWeight: 900,
+                    letterSpacing: '0.07em',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  RANK #{lbResult.rank} GLOBAL!
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="finish-submit-lb-btn"
+                  disabled={submittingLb}
+                  onClick={handleSubmitLeaderboard}
+                  style={{
+                    minHeight: '32px',
+                    padding: '5px 13px',
+                    borderRadius: '6px',
+                    border: `2px solid ${INK}`,
+                    background: submittingLb ? '#334155' : '#f5c842',
+                    color: submittingLb ? '#cbd5e1' : INK,
+                    fontFamily: 'inherit',
+                    fontSize: '11px',
+                    fontWeight: 900,
+                    letterSpacing: '0.08em',
+                    cursor: submittingLb ? 'default' : 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {submittingLb ? 'SUBMITTING...' : 'SUBMIT TIME'}
+                </button>
+              )}
+            </div>
+
+            {lbError && (
+              <div
+                data-testid="finish-lb-error"
+                style={{
+                  width: '100%',
+                  fontSize: '10.5px',
+                  fontWeight: 800,
+                  color: '#fca5a5',
+                }}
+              >
+                {lbError}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* BOTTOM-CENTER CTA BAR */}
-        <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', pointerEvents: 'auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', flexWrap: 'wrap', pointerEvents: 'auto' }}>
           <button
             type="button"
             data-testid="finish-race-again-btn"
@@ -502,6 +741,25 @@ export function FinishOverlay({
             }}
           >
             <span style={{ ...unskewStyle, display: 'inline-block' }}>HOME</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="finish-leaderboard-btn"
+            onClick={handleAction(onOpenLeaderboard)}
+            style={{
+              ...cardStyle,
+              background: '#f5c842',
+              color: INK,
+              padding: '10px 16px',
+              cursor: 'pointer',
+              fontFamily: 'inherit',
+              fontSize: '13.5px',
+              fontWeight: 900,
+              letterSpacing: '0.08em',
+            }}
+          >
+            <span style={{ ...unskewStyle, display: 'inline-block' }}>🏆 LEADERBOARD</span>
           </button>
 
           <button

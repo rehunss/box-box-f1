@@ -32,8 +32,13 @@ import { SettingsModal } from './game/hud/SettingsModal.jsx';
 import { FeedbackModal } from './game/hud/FeedbackModal.jsx';
 import { SupportModal } from './game/hud/SupportModal.jsx';
 import { InfoLegalModal } from './game/hud/InfoLegalModal.jsx';
+import { LeaderboardModal } from './game/hud/LeaderboardModal.jsx';
 import { PrivacyConsentGate } from './game/hud/PrivacyConsentGate.jsx';
 import { loadPrivacyAccepted } from './game/ads/adService.js';
+import {
+  loadSavedLeaderboardName,
+  saveLeaderboardName,
+} from './game/net/globalHubClient.js';
 import { MultiplayerLobby } from './game/hud/MultiplayerLobby.jsx';
 import { ControllerMenuBar } from './game/hud/ControlGlyphs.jsx';
 import { useGamepadMenuNav } from './game/hud/useGamepadMenuNav.js';
@@ -458,6 +463,7 @@ export function App() {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [leaderboardOpen, setLeaderboardOpen] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(() => !loadPrivacyAccepted());
   const [settings, setSettings] = useState(initialSettingsRef.current);
 
@@ -478,7 +484,11 @@ export function App() {
   const [pitActionCounter, setPitActionCounter] = useState(0);
   const [skipToPodiumCounter, setSkipToPodiumCounter] = useState(0);
 
-  const [playerName, setPlayerName] = useState('Driver');
+  const [playerName, setPlayerName] = useState(() => loadSavedLeaderboardName() || 'Driver');
+  const handlePlayerNameChange = useCallback((nextName) => {
+    setPlayerName(nextName);
+    saveLeaderboardName(nextName);
+  }, []);
   const [lobbyState, setLobbyState] = useState(null);
   const [lobbyError, setLobbyError] = useState(null);
   const [hostLostRoomCode, setHostLostRoomCode] = useState('');
@@ -1113,6 +1123,7 @@ export function App() {
         !feedbackOpen &&
         !supportOpen &&
         !infoOpen &&
+        !leaderboardOpen &&
         !privacyOpen,
     );
     inputRef.current = controller;
@@ -1142,13 +1153,15 @@ export function App() {
         !feedbackOpen &&
         !supportOpen &&
         !infoOpen &&
+        !leaderboardOpen &&
         !privacyOpen,
     );
-  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen, privacyOpen]);
+  }, [screen, paused, settingsOpen, feedbackOpen, supportOpen, infoOpen, leaderboardOpen, privacyOpen]);
 
   const inMenuNav =
     !privacyOpen &&
-    (infoOpen ||
+    (leaderboardOpen ||
+      infoOpen ||
       supportOpen ||
       feedbackOpen ||
       settingsOpen ||
@@ -1159,7 +1172,9 @@ export function App() {
       hud?.racePhase === 'finished');
 
   const handleMenuBack = useCallback(() => {
-    if (infoOpen) {
+    if (leaderboardOpen) {
+      setLeaderboardOpen(false);
+    } else if (infoOpen) {
       setInfoOpen(false);
     } else if (supportOpen) {
       setSupportOpen(false);
@@ -1175,7 +1190,7 @@ export function App() {
     } else if (screen === 'menu') {
       handleHome();
     }
-  }, [infoOpen, supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
+  }, [leaderboardOpen, infoOpen, supportOpen, feedbackOpen, settingsOpen, paused, screen, lobbyState, handleLeaveLobby, handleHome]);
 
   const handleMenuTabPrev = useCallback(() => {
     if (settingsOpen) {
@@ -1242,6 +1257,16 @@ export function App() {
     />
   ) : null;
 
+  const leaderboardModalEl = leaderboardOpen ? (
+    <LeaderboardModal
+      open={leaderboardOpen}
+      initialMode={settings.physicsMode || 'arcade'}
+      initialType="lap"
+      highlightDriverName={playerName}
+      onClose={() => setLeaderboardOpen(false)}
+    />
+  ) : null;
+
   const privacyGateEl = privacyOpen ? (
     <PrivacyConsentGate
       open={privacyOpen}
@@ -1271,11 +1296,13 @@ export function App() {
           onOpenFeedback={() => setFeedbackOpen(true)}
           onOpenSupport={() => setSupportOpen(true)}
           onOpenInfo={() => setInfoOpen(true)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
         />
         {settingsModalEl}
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {leaderboardModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1296,7 +1323,7 @@ export function App() {
           error={lobbyError}
           hostLostRoomCode={hostLostRoomCode}
           onRejoinLobby={handleJoinLobby}
-          onPlayerNameChange={setPlayerName}
+          onPlayerNameChange={handlePlayerNameChange}
           onTeamChange={handleTeamSelect}
           onDriverSlotChange={handleDriverSlotSelect}
           onCompoundChange={handleStartingCompoundSelect}
@@ -1315,6 +1342,7 @@ export function App() {
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {leaderboardModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1349,6 +1377,7 @@ export function App() {
         {feedbackModalEl}
         {supportModalEl}
         {infoModalEl}
+        {leaderboardModalEl}
         {privacyGateEl}
         {menuGlyphBarEl}
       </>
@@ -1448,6 +1477,9 @@ export function App() {
         <FinishOverlay
           hud={hud}
           teamId={teamId}
+          physicsMode={settings.physicsMode || 'arcade'}
+          playerName={playerName}
+          onPlayerNameChange={handlePlayerNameChange}
           awards={finishSummary?.awards ?? []}
           radioHistory={finishSummary?.radioHistory ?? []}
           newRecords={finishSummary?.newRecords ?? {}}
@@ -1457,12 +1489,14 @@ export function App() {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenFeedback={() => setFeedbackOpen(true)}
           onOpenSupport={() => setSupportOpen(true)}
+          onOpenLeaderboard={() => setLeaderboardOpen(true)}
         />
       )}
       {settingsModalEl}
       {feedbackModalEl}
       {supportModalEl}
       {infoModalEl}
+      {leaderboardModalEl}
       {privacyGateEl}
       {menuGlyphBarEl}
     </main>

@@ -7,6 +7,10 @@
       {
         "name": "ROOMS",
         "class_name": "RoomRelayDO"
+      },
+      {
+        "name": "GLOBAL_HUB",
+        "class_name": "GlobalHubDO"
       }
     ]
   },
@@ -14,6 +18,10 @@
     {
       "tag": "v1",
       "new_sqlite_classes": ["RoomRelayDO"]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": ["GlobalHubDO"]
     }
   ]
 }
